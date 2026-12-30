@@ -13,7 +13,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `website/app.js:8580` — label "Private places on this PC".
 - `vault/60 Website/FreeDive Computer Use.md:19,53,62` — scope rule, system-drive wording and private file name.
 - `vault/85 Computer Use/Computer Use Scope and Stop.md:27` — private file name.
-- `vault/90 Reference/Words List.md:324` — scope rule row.
+- `vault/90 Reference/Terms/Words List.md:324` — scope rule row.
 - `GamePlan/104-freedive-build.md:8,9,33` — private file name and old shipped scope wording.
 - `GamePlan/Audit-freedive-docs.md:116,131,155,159,163,301,348` — audit text with system-drive rule and private file name.
 - `scripts/freedive_test.py:430` — direct read of `private/computer-scope.json` (failed on a fresh install with no private folder).
@@ -44,7 +44,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `config/freedive.json`: `denyListFile` is now `config/computer-scope.json`; comment says the list is the user's own and empty blocks nothing.
 - `scripts/freedive_bridge.py`, `scripts/freedive_service.py`, `scripts/freedive_helper.py`: load the user list from `denyListFile` (default `config/computer-scope.json`). An optional owner-private list (`private/computer-scope.json`) is read only when it exists on that PC and its rules are merged. No drive or folder is hard-coded in code or config. Fresh install with no private file has an empty deny list.
 - `scripts/freedive_service.py` now accepts an install root (defaults to the repo root), so all FreeDive data, shots, token and deny-list paths resolve under the configured install folder, not an assumed E: folder. Browser candidates in `config/freedive.json` use `%ProgramFiles%` / `%ProgramFiles(x86)%` environment tokens and are expanded at run time.
-- Scope wording is neutral everywhere: `website/index.html`, `website/app.js`, `scripts/freedive_bridge.py`, `vault/60 Website/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/90 Reference/Words List.md`. The text now says the rule is the user's deny list (empty by default; edit it in Settings), not a built-in system-drive ban.
+- Scope wording is neutral everywhere: `website/index.html`, `website/app.js`, `scripts/freedive_bridge.py`, `vault/60 Website/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/90 Reference/Terms/Words List.md`. The text now says the rule is the user's deny list (empty by default; edit it in Settings), not a built-in system-drive ban.
 
 ### Finetune and trainer commands are relative to the install folder
 - New `scripts/command_paths.py`: resolves `{python}` to `config/finetune.json` `trainingPython` (empty means a venv inside the install folder if present, else the Python running the site) and resolves relative script tokens such as `scripts/bubba_trainer.py` against the install root.

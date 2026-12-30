@@ -1,8 +1,22 @@
 # Words List
 
-This is the plain-word list for the new BubbaAI build. It lives in `90 Reference\`. Every technical word used in a vault note has a plain meaning here (or in that note). If a word is missing, add it here.
+This is the plain-word list for the BubbaAI build. It lives in `90 Reference\Terms\`. Every technical word used in a vault note has a plain meaning here or in one of the four domain glossaries below. If a word is missing, add it to the right domain glossary and link it from the note that uses it. See [[Vault Rules - HARD]] for the first-use term rule.
 
 Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\VaultTeaching.md` and the Phase 0 notes. Numbers marked "estimate" are worked out from reports, not measured on this PC.
+
+## Domain glossaries (vault batch 2)
+
+This hub keeps the full older term table below. Terms added or sharpened in batch 2 live in the four domain pages:
+
+| Domain page | Covers |
+| --- | --- |
+| [[Words - Models and Engine]] | Training Python, data folder, port block, launchers, fine-tune targets, export plan, auto-merge, snapshots, rollback, quant types, contrastive loss. |
+| [[Words - Website, Chat and Coding]] | Route families, HTTP method, JSON body, same-origin guard, report stream, run folder, run card, saved dataset, coding and mission routes. |
+| [[Words - Memory, J-Space and Graph]] | Memory store, schema version, WAL, FTS5, lexical and vector search, hybrid search, rerank score, fact key, version chain, pruning and graph routes. |
+| [[Words - Training, Benchmarks, Safety and Release]] | Data guard, fail closed, official benchmark data, per-part test, public benchmark, published score, model-only run, public-style suite, code scorer, judge layer, diagnostic suite, release pack, release gate, public set. |
+
+Older terms stay here so nothing is lost. Where a domain page sharpens an older word, the domain page wins for new notes.
+
 
 | Word | Plain meaning |
 | --- | --- |
@@ -10,7 +24,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Acceptance rate (draft acceptance) | The share of draft tokens the main model accepts in one check. Measured 62.9% (83 of 132) for MTP at 256k on Bubba 4B (Phase 2); Phase 3: `draft-mtp` 39.66% at 4k and 48.39% at 32k, `draft-simple` 35.6–46.3%. |
 | Agent work (agentic workflow) | The model takes several steps and calls tools to finish a task, instead of giving one answer. |
 | Mode budget with add-ons (Phase 7) | With graph + J-Space live and one memory search: A 7717 MiB / 13.68 GB; B 10879 MiB / 17.68 GB (1.52 GB RAM left, 371 MiB under 11250); C 11527 MiB / 14.34 GB (761 MiB card free, pair ephemeral); D 10349 MiB / 13.42 GB. Graph delta 0 MiB VRAM, +0.01–0.03 GB RAM; J-Space 0 MiB, +0.01–0.02 GB. |
-| Mode budget with add-ons (Phase 9 Part 3) | One pass on the final build with the website live too (no game running, idle GPU 730 MiB from desktop apps): A 7965 MiB / 13.93 GB; B **11356 MiB (106 over the 11250 mark, 932 card free) / 17.89 GB — FAIL on GPU only**; C 11814 MiB (474 card free) / 14.52 GB; D 10622 MiB / 13.59 GB. Website delta 0 MiB, +0.01–0.04 GB RAM. |
+| Mode budget with add-ons (Phase 9 Part 3) | One pass on the final build with the website live too (no game running, idle GPU 730 MiB from desktop apps): A 7965 MiB / 13.93 GB; B **11356 MiB (106 over the 11250 mark, 932 card free) / 17.89 GB, FAIL on GPU only**; C 11814 MiB (474 card free) / 14.52 GB; D 10622 MiB / 13.59 GB. Website delta 0 MiB, +0.01–0.04 GB RAM. |
 | API | Application Programming Interface: a way for one program to ask another program for something, like a menu of requests. Here: the local server's web addresses. |
 | Architecture | The main parts of the system and how they connect. |
 | Backup | A saved copy made before a change, so the old state can be restored. |
@@ -163,7 +177,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | GPU wait state | The benchmark rule that a test needing the GPU waits until the GPU and llama-swap are free and ready. The tab says so plainly and does not run now. |
 | Benchmark test (website) | One fixed task in the Benchmarks tab with 2 plain checks; its score is the percent of checks passed (0 to 100). The 8 tests live in `config\benchmark-tests.json`. |
 | Benchmark dry run | A benchmark run that loads no model and writes hash-made sample check passes marked `dry_run: true`; each test score is the percent of sample checks passed, and these are not measurements. |
-| Run record | The saved folder for one fine-tune or benchmark run (`run.json`, `run.md`, progress or events, checkpoints or responses), kept forever and never overwritten. |
+| Run record | The saved folder for one fine-tune or benchmark run: the record plus progress or events, and checkpoints or replies. Benchmark runs hold `run.json`, `run.md` and `responses.jsonl`; fine-tune runs hold `run.json`, `progress.json`, events and checkpoints. Kept and never overwritten. |
 | Session (fine-tune run) | One stretch of a run from start or resume to pause, stop or completion. A resumed run adds a new session. |
 
 ## Related notes
@@ -308,7 +322,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Computer-use helper | A program that can look at the screen and use the mouse and keyboard for you. |
 | FreeDive | The optional computer-use helper that the 02 Chat and 02 Coding tabs can turn on and off. It is a separate program with an MIT licence. |
 | FreeDive toggle | The button that turns FreeDive on or off. It reads `FreeDive: OFF` in grey, `FreeDive: ON` highlighted, and it starts OFF every time the page opens. |
-| Consent dialog | The question box that lists what FreeDive can do. The toggle turns on only after the user clicks "I agree — turn on FreeDive". |
+| Consent dialog | The question box that lists what FreeDive can do. The toggle turns on only after the user clicks the agree button (turn on FreeDive). |
 | Control banner | The bar in the chat while FreeDive is on: "Computer is being controlled by FreeDive." It has no close button and carries the Stop now button. |
 | Stop key | Esc pressed twice within one second. It stops FreeDive. In Whole screen mode, moving the mouse or typing also stops it. It may not reach FreeDive while a window running as administrator has focus. |
 | Whole screen mode | FreeDive uses the real mouse and keyboard on any normal window. It can click, type, send or delete. |
@@ -409,13 +423,13 @@ The words below were missing from the list. Each one is defined in plain words a
 | Serving key | The optional password that protects the llama-swap front door on 8080. It looks like `sk-` plus 32 hex characters, lives only in the untracked file `config/serving-auth.json`, and clients send it as `Authorization: Bearer <key>`. See [[Serving Front Door and API Key]]. |
 | First start | The one-time setup wizard in `scripts/first_start.py` that runs before the stack starts. It asks for a data folder and offers to install the pinned Python packages, then writes the answers to `config/setup.json` (`first_start_done: true`). Later starts ask nothing. See [[Decision - Paths and Setup]]. |
 | Diagnostic | A plain check or report that helps find why something is not working, such as a service `GET /health` answer on 8080, 8084, 8087, 8088, 8089 or 8090, or a test output line that names the failing part and the next step. See [[Server and Ports]]. |
-| Public-style suite | A benchmark suite built in the style of a public benchmark with public data, stored under `benchmarks/data/` and run by `scripts/public_bench.py`. Three public-style suites ship with small clean cards; they are not the official data. See [[Fine-tuner and Benchmarks]]. |
+| Public-style suite | A benchmark suite built in the style of a public benchmark, stored under `benchmarks/data/` and run by `scripts/public_suites.py`. Three public-style suites ship with 6 sample and manifest files; they are not the official data. See [[Public-Style Suites]]. |
 | Auto-merge | After a completed fine-tune run, the trainer merges the new adapter into a ready model and can swap one active model per part in one step (pass 57, on by default), keeping snapshots and Rollback under `backups/auto-merge`. |
 | PEFT | Parameter-Efficient Fine-Tuning: the Python library (`peft` 0.22.0 in the trainer Python) that adds small trainable adapter matrices (LoRA) to a frozen base model. See [[Own Trainer Design]]. |
 | Served model name | The model id that the front door on 8080 answers to in `/v1/models` and accepts in a chat request. It can be a shipped app id (for example `bubba-4b`), a mapped id or an alias. See [[Models and Endpoints]]. |
 | Slot alias | A second name for a llama-swap model entry, added with `--alias <app id>` and the YAML `aliases:` list by `scripts/front_door_config.py`, so the front door accepts both the source model id and the app id. `includeAliasesInList` makes aliases show in `/v1/models` too. See [[Add Model, Model Mapping and Swap]]. |
 | Reply branch | A saved copy of a chat taken before an edit or resend: a JSONL file under `website/data/chat/branches/` for Chat, or `website/data/coding/chat/branches/<project id>/` for Coding, named `<chat id>.<stamp>.<hex>`. Restore puts that copy back. See [[Edit Resend, Branches and Reply Versions]]. |
-| Leak check | The Fine-tuner guard that measures whether a trained model can repeat benchmark answers. Its benchmark data is not downloaded yet; the page shows the fetch command. See [[Fine-tuner and Benchmarks]]. |
+| Leak check | The Fine-tuner guard that compares every dataset row with public benchmark prompts and answers before a run. The official benchmark files do not ship; fetch them with `scripts\fetch_public_benchmarks.py`. The guard fails closed until they exist. See [[Fine-tune Data Guard and Leak Check]]. |
 | Threat model | A short list of what could go wrong and which guard stops it. Here the guards are listed in [[Server and Ports]] and [[Serving Front Door and API Key]]: loopback bind only, Host and Origin checks, JSON required on POST, the `data/` folder blocked, and the serving key kept out of the tracked config. |
 | CSRF | Cross-Site Request Forgery: a trick where another website makes your browser send a request to this local site. The website refuses POSTs unless the Origin is its own page on 8089 and the Content-Type is `application/json`; see [[Server and Ports]]. |
 | Message queue | A numbered list of messages waiting while a reply runs is shown under the composer in Chat and Coding (pass 142g). Remove deletes one item; the first queued message sends by itself when the reply finishes; the list is kept in browser storage under `bubba-msg-queue-chat-v1` and `bubba-msg-queue-coding-v1`. See [[Message Queue]]. |

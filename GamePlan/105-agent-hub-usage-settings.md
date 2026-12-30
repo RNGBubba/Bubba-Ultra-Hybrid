@@ -75,7 +75,7 @@ Runner and script: `tmp/qa105_run.py` and `tmp/qa105_cdp.js` (temporary; removed
 ## Files changed
 
 - New: `scripts/token_counter.py`, `scripts/agent_hub.py`, `scripts/website_settings.py`, `config/agents.json`, `scripts/website_agents_test.py`, `scripts/website_usage_test.py`, `scripts/website_settings_test.py`.
-- Edited: `scripts/website_service.py`, `scripts/coding_mission.py`, `scripts/memory_service.py`, `scripts/launcher_check.py`, `scripts/phase8_logic_check.py`, `scripts/coding_workspace_test.py`, `website/index.html`, `website/app.js`, `website/styles.css`, `GamePlan/README.md`, `GamePlan/13-fix-pass4-a-code-tests.md`, `vault/Index.md`, `vault/90 Reference/Words List.md`, `vault/60 Website/Trainer Website.md`, `vault/60 Website/Coding Workspace.md`.
+- Edited: `scripts/website_service.py`, `scripts/coding_mission.py`, `scripts/memory_service.py`, `scripts/launcher_check.py`, `scripts/phase8_logic_check.py`, `scripts/coding_workspace_test.py`, `website/index.html`, `website/app.js`, `website/styles.css`, `GamePlan/README.md`, `GamePlan/13-fix-pass4-a-code-tests.md`, `vault/Index.md`, `vault/90 Reference/Terms/Words List.md`, `vault/60 Website/Trainer Website.md`, `vault/60 Website/Coding Workspace.md`.
 - New vault notes: `vault/60 Website/Agent Hub.md`, `vault/60 Website/Token Usage Counter.md`.
 - New report: `GamePlan/105-agent-hub-usage-settings.md` (this file).
 - New data on first real run: `website\data\agents\`, `website\data\usage\usage.jsonl`, `website\data\settings\defaults.json` (created when the live site starts; no test writes the real data folder).

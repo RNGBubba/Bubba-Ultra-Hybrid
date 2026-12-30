@@ -64,7 +64,7 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Smallest fix:** Exclude `BaseResearch/` from the public repo (F6), replace the literal in `phase2_vault_check.py` with a config/env check or drop the line, and reword the four audit sentences to "the owner's personal name does not appear".
 
 ### W2. Internal machine rules and paths in the public vault
-- **Where:** `vault/90 Reference/Vault Rules - HARD.md:47-51` lists the private folders to avoid (redacted here, see the private list), `the old archive file`, backup slot rules and "Do not edit BaseResearch\ or GamePlan\". Many notes hard-code `...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Words List.md`).
+- **Where:** `vault/90 Reference/Rules and licences/Vault Rules - HARD.md:47-51` lists the private folders to avoid (redacted here, see the private list), `the old archive file`, backup slot rules and "Do not edit BaseResearch\ or GamePlan\". Many notes hard-code `...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Terms/Words List.md`).
 - **Why it matters:** The vault is described as public teaching documentation. Private machine rules and game-folder names are noise or personal detail for a public reader, and fixed `the project root` paths will not match a reader's install folder.
 - **Smallest fix:** Before publish, split `Vault Rules - HARD.md` into the quoted `VaultTeaching.md` rule (public) and an "owner machine rules" section (kept local), and add one sentence at the top of Start Here: "Paths like `` are the author's machine; replace with your install folder."
 
@@ -79,7 +79,7 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Smallest fix:** Include these in the F2 install note and summarize in the F1 root README.
 
 ### W5. Six vault notes do not link the glossary
-- **Where:** `vault/80 Work on the project/Decisions/Decision - New Build Only.md`, `vault/80 Work on the project/Logs/Phase 0 - Log.md`, `Phase 3 - Log.md`, `Phase 4 - Log.md`, `vault/80 Work on the project/Phases/Phase 9 - Tests and Benchmarks.md`, `vault/90 Reference/Vault Rules - HARD.md` contain no `[[Words List]]` link (script check over all 40 notes). `Vault Rules - HARD.md` defines its own words in a table, so it is acceptable.
+- **Where:** `vault/80 Work on the project/Decisions/Decision - New Build Only.md`, `vault/80 Work on the project/Logs/Phase 0 - Log.md`, `Phase 3 - Log.md`, `Phase 4 - Log.md`, `vault/80 Work on the project/Phases/Phase 9 - Tests and Benchmarks.md`, `vault/90 Reference/Rules and licences/Vault Rules - HARD.md` contain no `[[Words List]]` link (script check over all 40 notes). `Vault Rules - HARD.md` defines its own words in a table, so it is acceptable.
 - **Why it matters:** END GOAL E1 / VaultTeaching: every technical word is explained in the note or in a linked glossary.
 - **Smallest fix:** Add a "Plain words: [[Words List]]" line to the five notes that lack it.
 
@@ -91,7 +91,7 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 ## NOTE items
 
 ### N1. WikiLink check: 0 real broken links, 0 orphan notes, Index covers all 40 notes
-- **Where:** Script over all `vault/**/*.md`: every `[[target]]` resolves to a note basename; every note is linked from at least one note; every note name appears in `vault/Index.md`. The only unmatched patterns are example text inside backticks (`vault/90 Reference/Vault Rules - HARD.md`, `vault/90 Reference/Words List.md`, `vault/80 Work on the project/Logs/Phase 1 - Log.md:45`). No markdown relative links `](...)` exist in vault or GamePlan (grep: 0), so no broken relative links.
+- **Where:** Script over all `vault/**/*.md`: every `[[target]]` resolves to a note basename; every note is linked from at least one note; every note name appears in `vault/Index.md`. The only unmatched patterns are example text inside backticks (`vault/90 Reference/Rules and licences/Vault Rules - HARD.md`, `vault/90 Reference/Terms/Words List.md`, `vault/80 Work on the project/Logs/Phase 1 - Log.md:45`). No markdown relative links `](...)` exist in vault or GamePlan (grep: 0), so no broken relative links.
 - **Fix:** None. Optional: escape the Phase 1 Log:45 example as code.
 
 ### N2. Index lists no missing notes; vault folder rule holds
@@ -99,15 +99,15 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Fix:** None.
 
 ### N3. Mode E is used consistently with the plan (no contradiction with "modes A to D")
-- **Where:** `vault/10 Model/Drafter Slot.md` and `vault/90 Reference/Words List.md` define Mode E = 4B alone at 256k. `GamePlan/01-gameplan.md:210` and `:261` also name Mode E. Modes A–D and the 7-entry / 4-group config (`config/llama-swap.yaml:32-55`, model IDs and ports 8080–8089) match every note checked.
+- **Where:** `vault/10 Model/Drafter Slot.md` and `vault/90 Reference/Terms/Words List.md` define Mode E = 4B alone at 256k. `GamePlan/01-gameplan.md:210` and `:261` also name Mode E. Modes A–D and the 7-entry / 4-group config (`config/llama-swap.yaml:32-55`, model IDs and ports 8080–8089) match every note checked.
 - **Fix:** None.
 
 ### N4. Words List holds measurement entries, not only words
-- **Where:** `vault/90 Reference/Words List.md` rows "Mode budget with add-ons (Phase 7)" and "(Phase 9 Part 3)" carry measured numbers and a FAIL. The glossary still lists the words first, so this is a style point against the "plain meaning" purpose.
+- **Where:** `vault/90 Reference/Terms/Words List.md` rows "Mode budget with add-ons (Phase 7)" and "(Phase 9 Part 3)" carry measured numbers and a FAIL. The glossary still lists the words first, so this is a style point against the "plain meaning" purpose.
 - **Fix:** Optional: move the two rows to `Benchmarks` and leave a one-line pointer in Words List.
 
 ### N5. Words List "Repository (repo)" definition will mislead in Phase 10
-- **Where:** `vault/90 Reference/Words List.md`, row "Repository (repo)": "Here: the official download pages for the GGUF files." Phase 10 adds a GitHub repo and a Hugging Face repo.
+- **Where:** `vault/90 Reference/Terms/Words List.md`, row "Repository (repo)": "Here: the official download pages for the GGUF files." Phase 10 adds a GitHub repo and a Hugging Face repo.
 - **Fix:** Update the meaning to cover both uses when the Phase 10 notes are written.
 
 ### N6. GamePlan README `[[benchmarks]]` points to a vault note, not a GamePlan file

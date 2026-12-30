@@ -56,7 +56,7 @@ None.
 
 ### NOTE 1 - New teaching section uses terms that are not in `Words List`
 
-- **Where:** `vault/80 Work on the project/Decisions/Decision - Paths and Setup.md:151-153` ("drift floors", "public files", "log references", "baseline", "reset record"); `vault/90 Reference/Words List.md` has no entry for "floor", "drift floor", "baseline reset" or "public files" (the only "Baseline" entry at `:17` is the VRAM baseline). `vault/Start Here.md:46` says every technical word in the vault has a plain meaning in `Words List`.
+- **Where:** `vault/80 Work on the project/Decisions/Decision - Paths and Setup.md:151-153` ("drift floors", "public files", "log references", "baseline", "reset record"); `vault/90 Reference/Terms/Words List.md` has no entry for "floor", "drift floor", "baseline reset" or "public files" (the only "Baseline" entry at `:17` is the VRAM baseline). `vault/Start Here.md:46` says every technical word in the vault has a plain meaning in `Words List`.
 - **Why it is only a NOTE:** the section explains each term in plain words in the same paragraph, so a new reader can follow it. The `Words List` entry is the documented style rule that the new section did not add to. Optional addition in a later docs pass.
 
 ### NOTE 2 - Observation: fresh vault check rewrites the shared log; public-file count moves with this report and a concurrent runner

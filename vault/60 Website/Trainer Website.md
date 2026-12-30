@@ -1,4 +1,189 @@
 # Trainer Website
+Status: built and tested in Phase 8, redesigned in one look pass, then split into real tabs in
+one tabs pass (2026-12-18). The page, routes and theme system grew in passes 98 to 142; this hub
+was rewritten for vault batch 2 on 2026-12-29. Part: Website. Folder: `60 Website\`.
+The **trainer website** is the local dashboard and front end for BubbaAI. It runs on
+`127.0.0.1:8089` with Python standard library only. No external services or CDNs. It loads no
+model weights and starts no model server. Every model action goes through llama-swap on 8080.
+## Start with these notes
+| To learn about | Read |
+| --- | --- |
+| The 183 `/api/...` routes by family | [[API and Route Reference]] |
+| Every script by role | [[Script Catalog - Website and Features]] |
+| Chat replies, streaming, stop and tool rounds | [[Chat Loop and Streaming]], [[Bubba Modes and Stop]], [[Prompts, Auto Rules and Tool Precedence]] |
+| Chat history, votes, branches, queue and attachments | [[Chat History, Projects and Pins]], [[Chat Model Choice Votes Panels]], [[Edit Resend, Branches and Reply Versions]], [[Message Queue]], [[Chat Attachments and Images]] |
+| Composer, slash commands, skills, agents, MCP and browser | [[Chat Composer and Controls]], [[Slash Commands]], [[Skills]], [[Agent Hub]], [[Built-in Browser]], [[FreeDive Computer Use]], [[Do-Not-Touch List]] |
+| Coding workspace and long missions | [[Coding Workspace]], [[Coding Projects and File Tree]], [[Coding Chat and Change Log]], [[Coding Missions]], [[Coding Tools, Paged Reads and API]] |
+| Models, serving key, endpoints, context limits and reasoning | [[Models and Endpoints]], [[Serving Front Door and API Key]], [[Add Model, Model Mapping and Swap]], [[Remote Endpoints and Local Model Servers]], [[Context Limits and GGUF Scan]], [[Model Reasoning Levels]] |
+| Settings, themes, token limits and usage | [[Settings]], [[Themes]], [[Token Limits and Resume]], [[Token Usage Counter]] |
+| Fine-tuner and training | [[Fine-tuner UI Guide]], [[Fine-tune Job Lifecycle]], [[Fine-tune Data Guard and Leak Check]], [[Fine-tune Export, Quantize and Publish]] |
+| Benchmarks | [[Benchmarks Guide]], [[Public Benchmarks and Published Scores]], [[Public-Style Suites]], [[Diagnostic Benchmark Suites]] |
+| Memory, J-Space and graph | [[Memory Overview]], [[J-Space]], [[Graph and Graph RAG]] |
+## What the website is today
+The page is one page with a **Home** link and **five numbered top-bar tabs** (pass 111 wording
+pass 142u):
+| Tab | What it holds |
+| --- | --- |
+| 01 Chat | Tool-loop chat with streaming, modes, model picker, reasoning, tools, attachments, branches, votes and panels. |
+| 02 Coding | Coding workspace: projects, file tree, tabbed editor, search, coding chat, change log and long missions. |
+| 03 Models | llama-swap fleet, model sources, endpoints, unload controls and serving state. |
+| 04 Agents | Agent Hub: preset agents, their prompt files, model picks, reasoning tiers and one-agent chat. |
+| 05 Settings | Every config value, Usage card, Services, Modes, Models, Graph, Folders, Fine-tuner and Benchmarks. |
+The landing panel is **Overview** (`#overview`), opened by the brand link. Old links such as
+`#folders`, `#finetune` and `#benchmarks` open the matching Settings section. Only the active tab
+panel is visible. Inactive panels stay in the page, so status refresh and chat state keep working.
+The page opens the Overview panel, status refresh every 5 s and graph refresh every 30 s. It shows
+live model and service state, read-only graph notes and links, and the two-hop path.
+## Files and settings (live sizes, 2026-12-29)
+| Path | Purpose | Size |
+| --- | --- | ---: |
+| `scripts\website_service.py` | Main HTTP service: static files, routes, chat loop, guards, CSP. Holds 183 unique `/api/...` path literals. | 553,819 bytes |
+| `website\index.html` | Page shell: tabs, panels, forms, inline SVG icons, no external URLs. | 184,845 bytes |
+| `website\styles.css` | Page styles, light and dark theme variables, layout breakpoints. | 232,168 bytes |
+| `website\app.js` | Page logic: tabs, chat, coding, models, settings, fine-tuner and benchmark cards. | 703,028 bytes |
+| `website\market.js` | Marketplace browser logic. | 36,549 bytes |
+| `website\theme-boot.js` | Early theme script that sets the saved theme before first paint. | 3,630 bytes |
+| `website\theme-editor.js` | Theme editor logic for Settings > Appearance. | 51,734 bytes |
+| `website\vendor\codemirror.bundle.js` | CodeMirror 6 editor bundle served same origin. | 603,247 bytes |
+| `website\vendor\LICENSES.txt` | Licence texts for the bundled editor and vendor files. | 38,848 bytes |
+| `website\favicon.svg` | Local ledger mark. | 505 bytes |
+| `website\data\` | Saved chats, votes, commands, coding data, themes, usage and runs. Never served. | local data |
+| `config\website.json` | Host, port, upstream URLs, limits, chat model ids and tool precedence. | config |
+The 9 tracked website files hold 1,854,554 bytes in total. Static files use `no-cache`; API JSON
+replies use `no-store`. The 7 chat model ids in `config\website.json` must match the generated
+`config\llama-swap.yaml`; `scripts\phase3_slot_config.py` checks that.
+## How to start and stop
+The normal way is the launcher: `Start-Bubba.cmd` (or `Start-BubbaAI.cmd`) and `Stop-Bubba.cmd`,
+with the `.sh` wrappers from Git Bash. See [[Launchers and Start Stop Flow]]. The start order is
+llama-swap, then graph on 8088, J-Space on 8087, memory on 8084 and the website on 8089. Models
+load on demand through 8080.
+Open `http://127.0.0.1:8089/` in a browser on this PC. The site works when llama-swap and the
+tool services are down: panels show offline states and chat or unload return a clear 503 message.
+For development only, start the website alone with:
+```
+python -B scripts\website_service.py
+```
+The service prints one JSON start summary and answers `GET /health` with `local_only: true` and
+`model_weights: "none"`. Stop it with `POST /admin/shutdown` on 8089. To stop the whole stack use
+the stop launcher, which stops only processes the start script recorded and checks ports 8080 to
+8090.
+## Guards and safe defaults
+- **Host guard:** only `127.0.0.1` or `localhost` on the site port. Suffixes, userinfo and wrong
+
+  ports are rejected with 403.
+- **POST guard:** a POST needs `Content-Type: application/json` (415 otherwise). If `Origin` is
+
+  present it must be the site's own origin (403 otherwise). Local scripts with no Origin are
+
+  allowed after the Host check.
+- **Static guard:** `website\data\` is blocked, and path traversal returns 404. CSP allows scripts
+
+  only from the site's own origin; there is no inline script.
+- **No secrets in replies:** the config view hides API keys; keys stay in local config files.
+- **GPU work is gated:** chat, fine-tune, export and benchmark routes check the GPU and the shared
+
+  service lock before starting. Dry runs load no model.
+- **Clear failures:** bad input returns 400 with plain words; an offline service returns 503.
+## How a chat request flows
+```
+Browser: POST /api/chat or /api/chat/stream (same origin, JSON)
+
+   |
+
+   v
+website_service.py: Host guard, Origin and JSON guards, body checks
+
+   |
+
+   v
+mode, model pick, reasoning tier and tool pick resolved
+
+   |
+
+   v
+POST llama-swap :8080/v1/chat/completions with tools from the picked service
+
+   |
+
+   +--> model asks for a tool -> website calls POST service/tools/<name>
+
+   |      (memory 8084, J-Space 8087 or graph 8088), adds the result, calls again
+
+   |      up to the tier's round limit
+
+   |
+
+   v
+reply + tool details + usage + reply_details (memory, jspace, graph panels) -> page
+```
+Tool priority when several apply is memory, then J-Space, then graph. Tools are client-side tools
+over the chat-completions API. MCP servers are a separate opt-in tool source.
+## A short history (kept, not lost)
+- **Phase 8 (2026-12-18):** first website built on 8089. One page, five stacked sections, tool
+
+  loop, strict guards. Look pass turned the first dark skin into the printed field-ledger look.
+
+  Tabs pass split the page into real tabs (01 Overview, 02 Chat, 03 Models, 04 Services, 05
+
+  Graph). Evidence and failure lessons live in [[Phase 8 - Log]] and the Phase 8 notes.
+- **Passes 98 to 105:** Coding workspace, coding chat and change log, long missions, Agent Hub,
+
+  Settings tab, themes, attachments, skills, MCP and usage counter. The top bar settled on Home
+
+  plus five tabs (01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings) and Settings took over
+
+  Services, Graph, Folders, Fine-tuner and Benchmarks as sections.
+- **Passes 116 to 142:** public-style and diagnostic benchmark suites, release pack, first-start
+
+  flow, chat polish, queue, attachments, safety polish, startup audit fixes and the 2026-12-29
+
+  vault batches. Later history is in [[QoL and Release Log]] and the "Later passes (moved)"
+
+  pointer in [[Phase 9 - Log]].
+Early numbers in that history (tab counts, byte sizes, screenshot folders and pass counts) are
+historical. The live sizes are in the table above. The current route list is in
+[[API and Route Reference]].
+## Design rules the page keeps
+- One look: printed field ledger, warm paper, ink rules and system fonts. Light and dark themes
+
+  come from the typed theme engine, not hard-coded colours.
+- No purple gradient panels, no glass effects, no emoji, square corners.
+- Real buttons and real links with proper labels and keyboard support. Tabs use ARIA roles,
+
+  arrow keys, Home and End.
+- All files stay inside the folders from `config\paths.json`.
+- No external requests from the page: no fonts, scripts, images or chart libraries from the
+
+  network.
+## Limits and open items
+- The page is a local-only tool. It is not designed to face the internet and should not be
+
+  exposed on a public address.
+- No real GPU fine-tune, real export or completed public benchmark has run through the page yet.
+
+  Those buttons are proved with dry runs and fake backends. See [[Fine-tune Job Lifecycle]] and
+
+  [[Benchmarks Guide]].
+- Very old notes in `60 Website\` describe the tab numbering before pass 111. They are marked as
+
+  history and should be read with [[QoL and Release Log]].
+## Links
+- [[Index]]
+- [[API and Route Reference]]
+- [[Chat Loop and Streaming]]
+- [[Coding Workspace]]
+- [[Settings]]
+- [[Fine-tuner and Benchmarks]]
+- [[Models and Endpoints]]
+- [[Fresh Project - Stack]]
+
+## Archive: earlier sections (2026-12-18 to 2026-12-21)
+
+The sections below are the earlier record kept as history. Old GamePlan line numbers
+refer to this note before vault batch 2, so they may not match the exact line here.
+This archive is not the live description of the page. The hub above and
+[[API and Route Reference]] are the current map. Punctuation and drive wording in the
+archive were cleaned in vault batch 2; the facts are unchanged.
 
 Status: **built and tested in Phase 8, redesigned in one look pass, then split into real tabs in one tabs pass** (2026-12-18; machine log times 11:14–15:01). A local website for BubbaAI's own models and services runs on `127.0.0.1:8089` (the optional FreeDive computer-use helper is the one exception while its switch is on) (`scripts\website_service.py`, settings `config\website.json`, static files `<project folder>\website\`, data dir `<project folder>\website\data\` (never served; holds saved chats, votes and benchmark runs since pass 97)). It shows live model state from llama-swap, panels for memory, J-Space and graph, the graph's 3-note two-hop path, and a working tool-loop chat. No external services or CDNs; no model weights; all files on the local drive. The look pass (12:50–14:04, including a self-review and one read-only audit fixes) replaced the first dark "command center" skin with a printed field-ledger design; the tabs pass (14:14–15:01, including one read-only audit of the tabs work and its fixes) kept that look and turned the five stacked sections into real tabs (01 Overview, 02 Chat, 03 Models, 04 Services, 05 Graph) with ARIA tab semantics, Left/Right/Home/End/Space keys, focus handling, history entries for keyboard tab changes and URL-hash deep links; server code and the API are unchanged in both passes. Tabs-pass offline checks (2026-12-18, history): logic **20/20** at 15:00:39, smoke **31/31** at 15:00:39–15:00:51 (start 0.507 s), clean stop PASS at 15:01:02; current log smoke **35/35** (2026-12-21; `logs\phase8-smoke.json`; 34/34 at fix pass 6); real Chromium offline tab checks at 1280 px desktop and 375 px phone width passed with zero console errors on tab clicks (no model loads or GPU chats); final-file clicks and keys were exercised through DOM events because the preview input bridge did not fire after reopening. Live plan, live browser chats and mode budgets were not rerun in the look pass or the tabs pass (left for Phase 9). Evidence: `logs\phase8-*` (current final), pre-audit tabs copies `logs\phase8-*-tabs1.*`, look-pass copies `logs\phase8-*-look.*`, screenshots in `logs\phase8-look-screenshots\` and `logs\phase8-tabs-screenshots\`. Details: [[Phase 8 - Log]], [[Phase 8 - Website]], [[Benchmarks]]. The old website is not used (owner decision, 2026-12-18).
 Part: Website. Folder: `60 Website\`.
@@ -110,7 +295,7 @@ The attach way is the proven **client-side tools** way (same as Phases 5–7); M
 
 ## Look and feel (look pass, 2026-12-18 12:50–14:04)
 
-- **One strong idea:** a printed field-ledger for a local model room — warm paper, ink rules, numbered chapters, catalogue cards, a stamped masthead and an instrument plate. No purple-blue gradient blobs, no glassmorphism, no orb, no emoji, no identical feature-card row, square corners.
+- **One strong idea:** a printed field-ledger for a local model room  -  warm paper, ink rules, numbered chapters, catalogue cards, a stamped masthead and an instrument plate. No purple-blue gradient blobs, no glassmorphism, no orb, no emoji, no identical feature-card row, square corners.
 - **Palette and type:** paper `#f2ecdb`, sheet `#fbf7ea`, ink `#1c1b15`, vermilion `#c3411c`, pine `#1f5a4e`, mustard `#ad7714`; Palatino-style serif display, Segoe UI body, Cascadia/Consolas mono, all system fonts. Paper grain, ink rule lines, hard offset shadows, numbered chapters, custom line SVG icons, a mechanical thinking switch and a two-click Unload stamp.
 - **Flow (updated in the tabs pass; see the next section):** five tabs in one row (01 Overview, 02 Chat, 03 Models, 04 Services, 05 Graph) matching the chapter numbers; desktop tabs sit inline in the 61 px sticky topbar; at ≤1100 px the topbar is static and the tab row spans the full width; at ≤560 px labels-only tabs split a 343 px row at 375 px content (five 66.2 × 44 px tabs, no overflow); sticky topbar only above 1100 px where it is 61 px high inside 62 px scroll padding (checked at 900, 1024, 1101 and 1280 px); single-column metrics/cards on phones; chat panel first on phones with Quick prompts below it and settings last; copy no longer says a panel is "on the right".
 - **Look-pass fixes and audit polish:** orphan headings balanced (`h2 { text-wrap: balance; }`); footer monogram cascade fixed; anchor scroll offsets fixed; RAM bar scales to total RAM with the limit mark and text computed from `limit_gb` / `total_gb` in JS; GPU mark computed from total; unloaded dot uses `idle`; instrument plate lights the active mode row (E maps to D); chat empty-state mark `B`; test marker in `scripts\phase8_smoke.py` and `scripts\phase8_plan.py` changed from `--cyan` to `--paper`. After the one read-only audit: nav and eyebrow chapter numbers aligned; font floor lifted to 10 px (nav index 9 px on narrow screens; `code` uses `max(10px, 0.9em)`); stamp changed to `--vermilion-deep`; static topbar breakpoint raised from 820 to 1100 px; Quick prompts split into their own card and placed above the chat box on phones; initial telemetry marks no longer hardcode 60% / 19.2 GB / 91.5527%; unused `--radius` token removed.
@@ -120,7 +305,7 @@ The attach way is the proven **client-side tools** way (same as Phases 5–7); M
 
 - **Backup first:** `logs\phase8-tabs-backup.txt`; oldest slot `slot5` (Phase 5 copy, 2026-12-17 21:26) deleted and reused per the rotate rule. Pre-edit copies matched live: vault 42 files / 725,212 B, website 4 / 79,439 B, scripts 58 / 769,753 B, config 24 / 64,958 B, `backups-README.md` sha256 `1ddddb9d…`; slot5 1888 KB; total backups 7124 KB. The Phase 5 record stays in `logs\phase5-backup.txt`. No further backup was needed for the fixes inside the same pass.
 - **What changed:** only `website\index.html` (15,431 B, unchanged after the audit fixes), `website\styles.css` (38,118 B; 343 brace pairs) and `website\app.js` (31,557 B); `website\favicon.svg` stayed 505 B. Total **85,611 B** (first tabs build 85,077 B). HTML got the tablist and five tabpanels with `hidden` on inactive panels; CSS got ledger index-slip tabs, `[hidden]`, flex-column body pinning the footer, tighter section padding, a viewport-aware desktop chat height, one merged ≤1100 px block, the labels-only phone tab row with 44 px touch height, and a phone Chat layout with the panel first (chat lede hidden, 220 px messages). JS got tab state, hash routing, click delegation, keyboard support, focus recovery, active-panel skip-link target, history entries for keyboard changes and phone prompt scroll. Server, config, generator, router, guards, API routes and payloads were not edited.
-- **One read-only audit of the tabs work and fixes (scores Spec 7/10, Design 4/10, Correctness 6/10, Quality 5/10):** it confirmed the core tab work, backup and checks, and flagged concrete gaps; the worthwhile fixes were made in the same pass before the final runs: (1) skip link hardwired to `#overview` switched tabs instead of skipping — now follows the active tab and focuses its panel; (2) keyboard tab moves used `replaceState` so Back skipped them — real keyboard changes now push history; (3) phone Chat landed with prompts first and the chat box below the fold — the chat panel now comes first, its lede is hidden on phones, messages are 220 px, and a prompt click scrolls the panel into view, so toolbar, messages, input and Send fit in the first 720 px; (4) phone tabs were 39.6 px tall — now 44 px; (5) `popstate` + `hashchange` could run sync twice and focus recovery failed when the focused panel was hidden — deduped and focus is captured before selecting; (6) two separate ≤1100 px media blocks were merged; (7) historical look-pass log citations were corrected to the `*-look.*` copies; (8) clicking a tab now explicitly focuses it. Deferred as not worth the risk now: splitting the monolithic JS/CSS, deriving `TABS` from the DOM, Overview telemetry still starting at y≈725 (below the first 720 px), and Services needing about 50 px scroll to show the full footer.
+- **One read-only audit of the tabs work and fixes (scores Spec 7/10, Design 4/10, Correctness 6/10, Quality 5/10):** it confirmed the core tab work, backup and checks, and flagged concrete gaps; the worthwhile fixes were made in the same pass before the final runs: (1) skip link hardwired to `#overview` switched tabs instead of skipping  -  now follows the active tab and focuses its panel; (2) keyboard tab moves used `replaceState` so Back skipped them  -  real keyboard changes now push history; (3) phone Chat landed with prompts first and the chat box below the fold  -  the chat panel now comes first, its lede is hidden on phones, messages are 220 px, and a prompt click scrolls the panel into view, so toolbar, messages, input and Send fit in the first 720 px; (4) phone tabs were 39.6 px tall  -  now 44 px; (5) `popstate` + `hashchange` could run sync twice and focus recovery failed when the focused panel was hidden  -  deduped and focus is captured before selecting; (6) two separate ≤1100 px media blocks were merged; (7) historical look-pass log citations were corrected to the `*-look.*` copies; (8) clicking a tab now explicitly focuses it. Deferred as not worth the risk now: splitting the monolithic JS/CSS, deriving `TABS` from the DOM, Overview telemetry still starting at y≈725 (below the first 720 px), and Services needing about 50 px scroll to show the full footer.
 - **Page sections renumbered to match tabs:** Overview 01, Chat 02, Models 03, Services 04, Graph 05. Chat moved up in both the tab bar and the DOM; the brand and hero links target `#overview`/`#chat`/`#graph` and go through the tab switcher; the skip link follows the active tab.
 - **Offline browser checks (local Chromium; website service only, no llama-swap or tool services):** the first browser pass used real clicks through all five tabs on desktop 1280×720 and phone width (390 emulation → 375 px content); after reloads the preview click/key bridges stopped firing, so the exact final files were checked with DOM `.click()` on all five tabs, `KeyboardEvent` keydown dispatch on the focused tab, `history.back()`/`history.forward()`, skip-link `.click()`, and deep-link/reload navigation. Results: all five tabs switch with one visible panel, correct hash, `aria-selected`, roving `tabindex`, focus on the clicked tab and `skip-link` href updated; ArrowRight wraps, End/Home jump, ArrowLeft wraps, Space selects a newly focused tab; every real tab change pushes a history entry. Back/forward switched tabs and moved focus to the active tab, including from a focused panel that became hidden; panel-focused history test returned Models → Chat → Overview and forward again. Deep links: fresh `/#models` opened Models only; reload on `#models` and `#graph` stayed; `/#nope` fell back to `#overview`. Skip link on Services stayed on Services and focused its panel; brand and hero links switched tabs and focused the target tab. Offline controls: Memory quick prompt on Chat returned the handled 503 error bubble and status failure, then Clear chat restored the empty `B` state; Models Refresh showed "State refreshed." and Unload stayed disabled offline; Graph Reload rebuilt 3 path nodes and 3 note cards; header showed STACK OFFLINE. Zero console errors across final tab clicks, keys and history; the intentional offline chat test produced one native 503 resource line (app bubble and toast handled it). No live model loads or GPU chats.
 - **Layout checks (final files):** desktop 1280×720: topbar 61 px, tabs 96.9 / 68.7 / 85.1 / 89.5 / 77.7 × 35 px, one visible panel; Overview hero fills the first viewport (metrics start at y≈725), Chat form bottom ≈715 px so the whole chat box fits at 720 px, Models and Graph fit in 720 px with the footer at the bottom (Graph docH 720; Models 720), Services docH 770 (about 50 px scroll to the full footer); no computed text under 10 px. Phone: 375 px content, scrollW 375 on every tab, topbar 150 px, tab row 343 px (five 66.2 × 44 px tabs, labels fit), one visible panel, no horizontal overflow; Chat: lede hidden, header 180–271, panel 293–712, messages 341–561 (220 px), form 561–711, input 574–642, Send 651–699, prompts 730–1068, settings 1086–1464, footer 1510–1650; docH overview 1897, chat 1650, models 883, services 1625, graph 1458. At 305 px content (320 px window with scrollbar) the 12 px "Overview" label is about 1 px wider than its tab inner box; 375 px is the target phone width checked.
@@ -139,7 +324,7 @@ The attach way is the proven **client-side tools** way (same as Phases 5–7); M
 | Logic check (look pass, historical) | **PASS 20/20** | precedence, auto picks, explicit none, 400 on bad tool, unknown tool-list entry, malformed/empty `tools` 400, two-hop path, no-links None, strict Host guard, same-site Origin guard, generator accepts real config and rejects a wrong upstream port or unknown chat model. Look-pass run on files at 14:03:35, PASS 20/20 (first look-pass run 13:27:35; first Phase 8 run 12:11:48) | `logs\phase8-logic-check-look.txt` / `.json`; earlier copies `phase8-logic-check-first-look.*`, `phase8-logic-check-pre-look.*` |
 | Offline smoke (look pass, historical) | **PASS 31/31** | look-pass run 14:03:35–14:03:47: start 0.515 s; offline `/api/status` 0.863 s; 4 files 200 (index 14,263 B, CSS 37,148 B, JS 27,523 B, favicon 505 B; total 79,439 B); no external refs; graph snapshot read-only; offline chat/unload 503; bad message/model/tool/malformed-tools 400; Host 403 incl. strict dot-suffix/userinfo/wrong-port; bad Origin 403; good Origin allowed to offline 503; bad/missing Content-Type 415; `data/` blocked 404; traversal 404; shutdown exit 0; GPU 495 MiB before/after (quiet desktop). Earlier: 13:27 on 79,194 B first look-pass files (start 0.541 s, offline status 0.92 s, GPU 1,635 MiB); 12:21 on 68,266 B first-build files (start 0.509 s, offline status 0.89 s, GPU 2003 MiB) | `logs\phase8-smoke-look.txt` / `.json`; earlier copies `phase8-smoke-first-look.*`, `phase8-smoke-pre-look.*` |
 | Live plan (Mode A + 3 services, run 12:35:49, before the look pass) | **PASS 19/19** | Mode A `bubba-4b` 7.469 s + `bubba-slot` 3.268 s; baseline 6036 MiB / 14.09 GB; services graph 0.558 s, J-Space 0.546 s, memory 0.535 s; website start 0.7 s, +0.00 GB RAM, +5 MiB whole-GPU drift, 0 Python GPU apps; `/api/status` 0.085 s; 7 models, 2 loaded; 3 panels online; graph path exact; chats graph 2.049 s, memory 7.276 s, J-Space 5.501 s (7 calls, workspace `ws-20261218-123618-c491`), plain 0.213 s; unload all OK with `models_after`; peak 8044 MiB / 18.01 GB (inside 19.2 GB); live DB unchanged. Loaded-desktop run 12:21 kept as `phase8-plan-run5.*`: 1.955 / 5.957 / 6.248 / 0.273 s, peak 9259 MiB / 19.67 GB | `logs\phase8-plan.txt` / `.json`; earlier passes `logs\phase8-plan-run2.*` through `-run5.*` |
-| Mode budgets A–D | **Quiet pass 4/4 PASS; post-audit runs 3/4 and 2/4** | Quiet-desktop pass (11:33, pre-audit; output overwritten): website delta +0.02–0.03 GB RAM, 0 VRAM; peaks A 7739 MiB / 14.07 GB; B 10931 MiB / 18.08 GB (1.12 GB RAM left, 319 MiB under mark); C 11529 MiB / 14.77 GB (759 MiB card free); D 10347 MiB / 13.85 GB. Post-audit run 3 (12:08, TFT active): 2/4 — A PASS (9343 / 17.58 GB), C PASS (12023 / 18.39 GB), B FAIL (11947 / 20.99 GB), D FAIL (11528 / 18.35 GB after +320 MiB drift). Final run 4 (12:37–12:40, exact final files, League of Legends/Riot client and other desktop apps active): **3/4** — A PASS (8170 MiB / 16.18 GB), C PASS (11810 MiB / 16.97 GB, 478 MiB card free), D PASS (10657 MiB / 15.90 GB), **B FAIL RAM only** (peak 11187 MiB GPU passes 63 MiB under mark; RAM 19.66 GB over 19.2 GB by 0.46 GB from desktop apps; baseline 18.63 GB). Website delta +0.02–0.03 GB RAM in run 4, 0 Python GPU apps, cycles 0.056–0.189 s, memory top-1 all (CPU searches 12.9–15.8 s under desktop load) | Quiet pass log overwritten; `logs\phase8-modes-run1.*` through `logs\phase8-modes-run4.*` kept; current `logs\phase8-modes.*` is run 4 |
+| Mode budgets A–D | **Quiet pass 4/4 PASS; post-audit runs 3/4 and 2/4** | Quiet-desktop pass (11:33, pre-audit; output overwritten): website delta +0.02–0.03 GB RAM, 0 VRAM; peaks A 7739 MiB / 14.07 GB; B 10931 MiB / 18.08 GB (1.12 GB RAM left, 319 MiB under mark); C 11529 MiB / 14.77 GB (759 MiB card free); D 10347 MiB / 13.85 GB. Post-audit run 3 (12:08, TFT active): 2/4  -  A PASS (9343 / 17.58 GB), C PASS (12023 / 18.39 GB), B FAIL (11947 / 20.99 GB), D FAIL (11528 / 18.35 GB after +320 MiB drift). Final run 4 (12:37–12:40, exact final files, League of Legends/Riot client and other desktop apps active): **3/4**  -  A PASS (8170 MiB / 16.18 GB), C PASS (11810 MiB / 16.97 GB, 478 MiB card free), D PASS (10657 MiB / 15.90 GB), **B FAIL RAM only** (peak 11187 MiB GPU passes 63 MiB under mark; RAM 19.66 GB over 19.2 GB by 0.46 GB from desktop apps; baseline 18.63 GB). Website delta +0.02–0.03 GB RAM in run 4, 0 Python GPU apps, cycles 0.056–0.189 s, memory top-1 all (CPU searches 12.9–15.8 s under desktop load) | Quiet pass log overwritten; `logs\phase8-modes-run1.*` through `logs\phase8-modes-run4.*` kept; current `logs\phase8-modes.*` is run 4 |
 | Browser live test (local Chromium 1280×720) | **PASS** | First load exposed missing `loadStatus()` (fixed earlier). Audit rerun: zero console errors, ALL SYSTEMS ONLINE, 7 model cards with corrected roles, all panels + graph trail rendered; all four quick prompts worked: Graph **9.055 s** (includes `bubba-4b` reload after Unload; `graph_search` 1.05 s, 2,959 tokens), Memory **6.159 s** (3,987 tokens, cedar-42), J-Space **6.901 s** (5 calls, 6 rounds, 9,655 tokens, workspace `ws-20261218-121934-6613`, Oak Room / 36), plain **1.604 s** (361 tokens; non-empty but weak fact answer); two-click Unload flow worked (armed state survives forced status refresh, POST 200, 0/7 loaded, toast, button resets); reload after label fix shows `Bubba 4B loaded (slot not loaded)` with clean console | `logs\phase8-website-requests.jsonl`; `logs\phase8-preview-*.log` |
 | Config generator | **PASS** | 7 models, 0 peers; website adds 0 models; strict upstreams and chat model IDs checked | `logs\phase8-config-gen.txt` |
 | Look-pass browser and screenshot check (local Chromium; offline only, no model loads, no GPU chats) | **PASS** | Real offline site: zero console errors; 1280×720 desktop and 390 emulation → 375 px content, scrollW 375, five nav links fit (343=343), topbar static, Quick prompts above chat panel, settings below (docY prompts 5025, panel 5381, side 5898). Offline DOM `.click()` checks (preview clicks did not fire): Memory quick prompt set tool and showed user bubble + error bubble/toast for 503, Clear restored empty state `B`, graph reload worked, Refresh toast "State refreshed.", thinking switch toggled. Tablet/anchor checks after fixes: 900 px (static, no overflow, chat areas panel/side/prompts), 1024 px (static, scroll-pad 8 px, no overflow), 1101 px (sticky 61 px high, scroll-pad 62 px, nav 424=424), 1280 px (sticky 61 px, no overflow, no computed text under 10 px). Eight final screenshots in `logs\phase8-look-screenshots\`: `desktop-offline-top.png` 1280×720 real offline; `phone-offline-top.png` 375×720 real offline (cropped from 390 canvas); sample-state preview shots `desktop-preview-top.png` 1280×720, `desktop-preview-full.png` 1265×3963 stitched, `phone-preview-top.png`, `phone-preview-models.png`, `phone-preview-chat.png` 375×720 each, `phone-preview-full.png` 375×7653 stitched. Preview shots use page-only injected sample data in the browser, not live models or the backend; the Freebuff preview badge overlay appears in some tiles and is not part of the site | `logs\phase8-look-screenshots\`; browser evaluate results recorded in log section 9 |
@@ -161,7 +346,7 @@ Full tables: [[Benchmarks]] sections 24–26; [[Phase 9 - Log]] section 12. Brow
 - **Live plan + multi-tab + long session + unload: 25/25 PASS** (`logs\phase9-part3-website.txt` / `.json`). Mode A loads `bubba-4b` 4.283 s + `bubba-slot` 2.319 s; services graph 0.514 s, J-Space 0.541 s, memory 0.66 s; website start 0.521 s, delta 0 MiB VRAM / +0.03 GB RAM, 0 Python GPU apps; pages 200 (`/` 15,431 B, CSS 38,118 B, JS 31,557 B, favicon 505 B; no external refs); `/api/status` 0.088 s, 7 models, 2 running, 3 panels online (memory 8 facts, graph 3 notes / 2 links, J-Space 135 workspaces at start); chats graph 1.841 s (`graph_search`, Cabinet 9 + path), memory 4.725 s (`memory_search`, `cedar-42`), J-Space 3.089 s (5 calls, workspace `ws-20261220-183306-1fee`, Oak Room / 36), plain 0.137 s `OK`; two concurrent sessions 0.201 / 0.177 s (`one` / `two`); 10 turns on one session all 200/reply 0.065–0.136 s, RAM growth +0.03 GB; 2-message history chat 200 `OK` 0.133 s; unload-all 200, `ok: true`, running `[]`, all 7 models unloaded; peak during the website tests 11636 MiB (652 MiB card free) / 16.17 GB (3.03 GB under limit); live DBs unchanged, temp copies removed.
 - **Website chats in Modes B, C and D: 6/6 PASS.** B: full set loaded (`bubba-4b-coding` 3.322 s, `bubba-9b` 5.286 s), tool-memory chat on `bubba-4b-coding` 8.349 s (`memory_search`, `cedar-42`), plain chat on `bubba-9b` 5.515 s `OK`. C: `bubba-9b-long` 5.823 s, tool-graph chat 11.678 s (`graph_search` + `graph_get`, 3 rounds, 6,657 tokens, Cabinet 9 west wall + path), plain 0.187 s `OK`. D: full set loaded (`bubba-4b-256k` 4.688 s, `bubba-slot-256k` 2.313 s), tool-memory chat on `bubba-4b-256k` 8.708 s (`memory_search`, `cedar-42`), plain 0.174 s `OK`. Observed: after a website chat `/running` listed only the requested model; the peer reloaded on demand. Attempts 1 and 2 failed only the strict pair check that expected the whole mode set to stay in `/running`; kept as `logs\phase9-part3-website-attempt1-checkbug.txt` / `.json` and `logs\phase9-part3-website-attempt2-checkbug.txt` / `.json` (plus the matching `.out` files).
 - **Live browser checks on the five-tab field-ledger UI: PASS** (`logs\phase9-part3-browser.txt`, 9 screenshots in `logs\phase9-part3-browser\`). Mode A + all three services live (preview stack, temp DB copies). First load: 0 console errors, ALL SYSTEMS ONLINE, 5 tabs, only Overview visible, telemetry GPU 5,895 / 12,288 MiB, RAM 11.88 / 31.94 GB, 2 / 7 loaded. Tabs: locator clicks on all five switched panel, hash, `aria-selected` and focus; ArrowRight on focused Overview moved to Chat; Models 7 cards / 2 loaded; Services 3 online (memory 8 facts, J-Space 137 workspaces, graph 3 notes); Graph trail `Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9`. Quick prompts: Graph 1.936 s (1 tool call, 2 rounds, 2,959 tokens, Cabinet 9 + path); Memory reply `cedar-42`; J-Space 3.665 s (5 tool calls, 6 rounds, 10,081 tokens, Oak Room / 36); Plain 1.094 s (1 round, 370 tokens, no tools); 0 console errors. Switching to Models right after the Graph prompt: the reply finished in the background and the transcript was still there on return. Two-click Unload: click 1 armed (`Click again to unload all`, toast); click 2 gave toast `All models unloaded.`, badge `0 loaded`, 7 cards UNLOADED, button disabled. 375×720: innerW 375, scrollW 360 (no horizontal overflow), header 150 px, five labels-only tabs 63×44 px, Chat panel first with input y 574–642 and SEND y 651–699 visible in the first 720 px. A second tab opened at `/#models` while the first stayed on `#chat` with replies kept. One uid click on Chat did not switch (the same preview click-bridge quirk as Phase 8); locator clicks and keyboard worked.
-- **Mode budgets with website on a quiet desktop (one pass): 3/4 PASS** (`logs\phase9-part3-modes.txt` / `.json`). No game process was running; idle GPU was 730 MiB from Brave/Discord/Freebuff (about 460 MiB above Part 2B's 270). A PASS 7965 MiB / 13.93 GB; **B FAIL on the whole-GPU 11250 mark: 11356 MiB (106 over, 932 card free), RAM 17.89 GB PASS (1.31 GB left)** — baseline itself 11170 MiB; C PASS 11814 MiB (474 card free) / 14.52 GB; D PASS 10622 MiB / 13.59 GB. Website delta 0 MiB / +0.01–0.04 GB RAM in all modes, 0 Python GPU apps, cycles 0.07–0.365 s, memory top-1 all. Live DBs unchanged.
+- **Mode budgets with website on a quiet desktop (one pass): 3/4 PASS** (`logs\phase9-part3-modes.txt` / `.json`). No game process was running; idle GPU was 730 MiB from Brave/Discord/Freebuff (about 460 MiB above Part 2B's 270). A PASS 7965 MiB / 13.93 GB; **B FAIL on the whole-GPU 11250 mark: 11356 MiB (106 over, 932 card free), RAM 17.89 GB PASS (1.31 GB left)**  -  baseline itself 11170 MiB; C PASS 11814 MiB (474 card free) / 14.52 GB; D PASS 10622 MiB / 13.59 GB. Website delta 0 MiB / +0.01–0.04 GB RAM in all modes, 0 Python GPU apps, cycles 0.07–0.365 s, memory top-1 all. Live DBs unchanged.
 
 ## Phase 9 Part 3 results and what is still open
 
@@ -173,7 +358,7 @@ Full tables: [[Benchmarks]] sections 24–26; [[Phase 9 - Log]] section 12. Brow
 
 Current site after this pass: six tabs (01 Overview, 02 Chat, 03 Models, 04 Services, 05 Graph, 06 Folders), 4 files / **94,022 bytes** (index 16,696 + CSS 40,164 + JS 36,657 + favicon 505); the tabs pass of 2026-12-18 was 85,611 bytes and stays as history. Source: `logs\phase9-fixpass2-backup.txt`.
 
-No model was loaded. New tab **06 Folders** (`#folders`, "06 / Folders and setup"): the field-ledger list shows each folder from `config/paths.json` (main folder and the eleven folder keys) with its saved value, a path box, a status line (folder exists and is writable / not found / not writable), **Browse** and **Save** buttons. Browse opens a folder picker with a path box, Open, Up one level, drive buttons, subfolder buttons, Use this folder and Close. Plain words, same paper/ink styles (`website\styles.css` folder classes). The server serves static files from the website folder from `config/paths.json` and re-exports the shared guard `host_allowed` / `origin_allowed` from `scripts/service_guard.py`; all POST bodies use the shared JSON helper. New API: `GET /api/paths` (values + exists/is_dir/writable), `GET /api/paths/browse?path=...` (folders + drives), `POST /api/paths` (`{"key", "path"}`; rejects missing folder, non-folder, non-writable folder, unknown key and `..`; saves `config/paths.json` atomically via `scripts/bubba_paths.py`). Test: website on temp port 18089 with a temp paths file — GET paths and browse OK, valid save wrote the temp file, missing folder 400, bad key 400, bad origin 403, bad host 403, `text/plain` 415, live paths file unchanged (`logs\phase9-paths-web-test.json`, PASS 12/12). Existing checks still pass: `scripts\phase8_logic_check.py` PASS 20/20 (`logs\phase8-logic-check.json`), `logs\phase8-smoke.json` PASS 34/34 (2026-12-21). Browser clicking of the new tab and the six-tab small-screen row were not checked in this pass. See [[Decision - Paths and Setup]], [[Phase 9 - Log]].
+No model was loaded. New tab **06 Folders** (`#folders`, "06 / Folders and setup"): the field-ledger list shows each folder from `config/paths.json` (main folder and the eleven folder keys) with its saved value, a path box, a status line (folder exists and is writable / not found / not writable), **Browse** and **Save** buttons. Browse opens a folder picker with a path box, Open, Up one level, drive buttons, subfolder buttons, Use this folder and Close. Plain words, same paper/ink styles (`website\styles.css` folder classes). The server serves static files from the website folder from `config/paths.json` and re-exports the shared guard `host_allowed` / `origin_allowed` from `scripts/service_guard.py`; all POST bodies use the shared JSON helper. New API: `GET /api/paths` (values + exists/is_dir/writable), `GET /api/paths/browse?path=...` (folders + drives), `POST /api/paths` (`{"key", "path"}`; rejects missing folder, non-folder, non-writable folder, unknown key and `..`; saves `config/paths.json` atomically via `scripts/bubba_paths.py`). Test: website on temp port 18089 with a temp paths file  -  GET paths and browse OK, valid save wrote the temp file, missing folder 400, bad key 400, bad origin 403, bad host 403, `text/plain` 415, live paths file unchanged (`logs\phase9-paths-web-test.json`, PASS 12/12). Existing checks still pass: `scripts\phase8_logic_check.py` PASS 20/20 (`logs\phase8-logic-check.json`), `logs\phase8-smoke.json` PASS 34/34 (2026-12-21). Browser clicking of the new tab and the six-tab small-screen row were not checked in this pass. See [[Decision - Paths and Setup]], [[Phase 9 - Log]].
 
 ## Fix pass 5 (2026-12-21): current site size and unload text
 
@@ -236,7 +421,7 @@ While a Start is running the box says "Starting llama-swap... waiting for 127.0.
 
 ## Benchmarks tab full-system choice (pass 59, 2026-12-24)
 
-The 08 Benchmarks tab ([[Fine-tuner and Benchmarks]]) now has two choices above the run form: **Per-part tests** (the existing one-model catalog, unchanged) and **Full system — all parts together**. Full system runs one serving mode (A, B, C or D) or all four through llama-swap, memory, J-Space, graph and the router on the GPU, one mode at a time, and shows a plain notice that a real run uses the real stack and takes much longer than a dry run. A dry run of the full system is available, writes sample data only and loads nothing. The stack line, the mode note and the Start button follow the selected mode: readiness is checked per mode (a missing model blocks only the modes that use it), the options are read again when Full system is selected and every 5 seconds while the tab is on Full system, and the Start button shows that a run is in progress while it is active. The saved runs card lists full-system runs apart from per-part runs, and the compare card has separate selects for each kind; the API refuses to mix kinds and refuses two full-system runs of different modes (`/api/benchmarks/compare` returns 400). The API route `POST /api/benchmarks/run` accepts `kind: "full_system"` and returns 409 with `stack_not_ready` (with reasons) when the stack is not healthy or another GPU run is active. No model was loaded and no GPU run was made in this pass; see [[Benchmarks]] and `GamePlan\\59-full-system-benchmark.md`.
+The 08 Benchmarks tab ([[Fine-tuner and Benchmarks]]) now has two choices above the run form: **Per-part tests** (the existing one-model catalog, unchanged) and **Full system  -  all parts together**. Full system runs one serving mode (A, B, C or D) or all four through llama-swap, memory, J-Space, graph and the router on the GPU, one mode at a time, and shows a plain notice that a real run uses the real stack and takes much longer than a dry run. A dry run of the full system is available, writes sample data only and loads nothing. The stack line, the mode note and the Start button follow the selected mode: readiness is checked per mode (a missing model blocks only the modes that use it), the options are read again when Full system is selected and every 5 seconds while the tab is on Full system, and the Start button shows that a run is in progress while it is active. The saved runs card lists full-system runs apart from per-part runs, and the compare card has separate selects for each kind; the API refuses to mix kinds and refuses two full-system runs of different modes (`/api/benchmarks/compare` returns 400). The API route `POST /api/benchmarks/run` accepts `kind: "full_system"` and returns 409 with `stack_not_ready` (with reasons) when the stack is not healthy or another GPU run is active. No model was loaded and no GPU run was made in this pass; see [[Benchmarks]] and `GamePlan\\59-full-system-benchmark.md`.
 
 ## Browser review of tabs 07 and 08 (pass 63, 2026-12-25)
 
@@ -437,7 +622,7 @@ The **02 Chat** tab can turn on the optional computer-use helper: see [[FreeDive
 
 ## Pass 126: clean-copy release dry run
 
-A fresh copy of the documented shipped set (tracked files minus `logs/`, `BaseResearch/`, `benchmarks/data/`, models and local data; 2,796 files, about 1.04 GB) was placed outside the repo on the local drive, on free ports 18080–18090 (shifted in the copy only because the owner's live stack held 8080, 8084, 8087, 8088 and 8089), with tiny placeholder model files and no model load. Results: `python -B scripts/phase3_slot_config.py` exit 0 (`config is valid: 7 model(s), 0 peer(s)`); `python -B scripts/start_bubba.py --no-browser` started memory, J-Space, graph, website, FreeDive and llama-swap; `/` and all static assets 200; `/api/status`, `/api/models`, `/api/services`, `/api/settings`, `/api/paths`, `/api/chat/list`, `/api/benchmarks/options` (8 tests), `/api/benchmarks/public` (3 public-style suites, 18 published benchmarks), `/api/benchmarks/diagnostic` (8 suites), `/api/finetune/options` (8 targets "folder missing" with sizes and URLs, 2 engines), `/api/freedive/state` and FreeDive `/health` (`runtime_ready: true`) all 200; a setting saved (2.0 → 2.5) and restored; chat replied through a fake chat-completions compatible backend with history and list saved; `scripts/stop_bubba.py` stopped all services and closed all six copy ports; both download scripts passed `--dry-run`; `scripts/no_hardcoded_pc_test.py` 4/4 in the copy; any local drive including C: is allowed as the main folder, and default root is the copy folder.
+A fresh copy of the documented shipped set (tracked files minus `logs/`, `BaseResearch/`, `benchmarks/data/`, models and local data; 2,796 files, about 1.04 GB) was placed outside the repo on the local drive, on free ports 18080–18090 (shifted in the copy only because the owner's live stack held 8080, 8084, 8087, 8088 and 8089), with tiny placeholder model files and no model load. Results: `python -B scripts/phase3_slot_config.py` exit 0 (`config is valid: 7 model(s), 0 peer(s)`); `python -B scripts/start_bubba.py --no-browser` started memory, J-Space, graph, website, FreeDive and llama-swap; `/` and all static assets 200; `/api/status`, `/api/models`, `/api/services`, `/api/settings`, `/api/paths`, `/api/chat/list`, `/api/benchmarks/options` (8 tests), `/api/benchmarks/public` (3 public-style suites, 18 published benchmarks), `/api/benchmarks/diagnostic` (8 suites), `/api/finetune/options` (8 targets "folder missing" with sizes and URLs, 2 engines), `/api/freedive/state` and FreeDive `/health` (`runtime_ready: true`) all 200; a setting saved (2.0 → 2.5) and restored; chat replied through a fake chat-completions compatible backend with history and list saved; `scripts/stop_bubba.py` stopped all services and closed all six copy ports; both download scripts passed `--dry-run`; `scripts/no_hardcoded_pc_test.py` 4/4 in the copy; any local drive on any drive is allowed as the main folder, and default root is the copy folder.
 
 11 gaps were found. The main ones: `logs/` (416 files) and `BaseResearch/` (120 files) are tracked in git but listed as not shipped in `README.md`, `START.md` and `.gitignore`; the 6 files under `benchmarks/data/` are tracked but gitignored, so `livecodebench_style` and `bfcl_style` Quick samples fail in a clean copy (`scripts/public_suites.py` lines 276, 380, 387); banned vendor names remain in `scripts/public_bench.py` (4 lines served to the Benchmarks page) and 92 hits across `GamePlan/`, `vault/` and test scripts; the Windows profile path is in `GamePlan/113-user-walkthrough.md` and two upstream vendor metadata files carry the forbidden personal name as upstream author lines (kept for licence integrity); FreeDive on 8090 is started by `scripts/start_bubba.py` but absent from `scripts/stop_bubba.py` and from START/README; README says ports come from `config/paths.json` while they are fixed in `scripts/service_guard.py`; real Fine-tuner training and export need `training/` bases and llama.cpp converters that the start guide never mentions; Python minimum is "3.11 or newer" in START/README but 3.12 in `requirements.txt` and [[Python Requirements]]; Git LFS holds 54 files, not 33, and a ZIP without LFS gives pointer files. Low items: START source-log references and step order, dangling `research/do-not-touch-linux-macos.json` reference. Full ranked list and evidence: `GamePlan/126-release-dryrun.md` and `logs/126-release-dryrun/`. The copy folder was deleted; no model was loaded and no training or GPU work ran.
 
@@ -466,7 +651,7 @@ Date: 2026-12-28. All pass 128 gaps are fixed: N1 to N5 and G11. G4 is a scope n
 
 ## Pass 130: clean-copy release dry run 3
 
-Date: 2026-12-28. A fresh `git clone -c core.autocrlf=true` into `<local clone folder>` (HEAD `519760b`, 2,807 tracked files present, 0 missing; `logs/`, `BaseResearch/`, `backups/`, `private/`, `data/`, `models/`, `training/` absent; 54 real LFS files, 0 pointer files) was tested on copy ports 18080–18090 with placeholder model files and no model load. The pre-edit backup passed (`backups/slot1/2026-12-27`). The clone was deleted at the end. **All pass 129 fixes hold on a brand-new clone:** G1-G11, N1-N5 and the G11 clone vault check all PASS. The generator exited 0 (`config is valid: 7 model(s), 0 peer(s)`); start exited 0 with `[ok]` for memory, J-Space, graph, website, FreeDive and llama-swap; 59/60 live checks passed (the one fail was my own check key for the empty owner list; the saved response shows `owner.entries` all empty and 63 built-in defaults); a settings save/restore, benchmark cards, the Fine-tuner leak-guard status (`ready: false` with the fetch command), FreeDive health and a fake-endpoint chat reply all worked; stop exited 0, logged each shutdown (`[ok]`, and `[skip <reason>]` for FreeDive) and printed the real copy ports; all copy ports closed. Both model-download dry-runs passed. Fresh-user checks: no write under `C:\Users` from the project or tests (only the agent tool's own state folder changed); README 73 lines with 6 sections; 32 own licence/notice files byte-identical to HEAD in the clone; owner do-not-touch list empty; no personal data in own files; `.cmd`/`.sh` drive-neutral. Clone suite: fine-tune bench 405/405 active checks (18 local-only skipped), do-not-touch 327/327, coding workspace 128/128, website commands 51/51, settings v2 35/35, settings 27/27, walkthrough fixes 18/18, computer-use extras 18/18, notices 16/16, FreeDive 14/14, public bench controls 10/10, public suites 9/9, no-hardcoded-PC 4/4, stop ownership PASS, vault check PASS, `node --check` exit 0, `py_compile` exit 0. Repo vault check PASS. **Verdict: NOT READY for the Hugging Face upload step — one LOW gap (N6):** `Start-Bubba.cmd` and `Stop-Bubba.cmd` still say "Python 3.11 or newer" while START and README say 3.12 or newer; two text lines to fix. Observation only: a judge-model name remains in `scripts/public_bench.py` line 337 and two history notes, outside the nine-name scan. Evidence: `logs/130-release-dryrun/`; report: `GamePlan/130-release-dryrun-3.md`.
+Date: 2026-12-28. A fresh `git clone -c core.autocrlf=true` into `<local clone folder>` (HEAD `519760b`, 2,807 tracked files present, 0 missing; `logs/`, `BaseResearch/`, `backups/`, `private/`, `data/`, `models/`, `training/` absent; 54 real LFS files, 0 pointer files) was tested on copy ports 18080–18090 with placeholder model files and no model load. The pre-edit backup passed (`backups/slot1/2026-12-27`). The clone was deleted at the end. **All pass 129 fixes hold on a brand-new clone:** G1-G11, N1-N5 and the G11 clone vault check all PASS. The generator exited 0 (`config is valid: 7 model(s), 0 peer(s)`); start exited 0 with `[ok]` for memory, J-Space, graph, website, FreeDive and llama-swap; 59/60 live checks passed (the one fail was my own check key for the empty owner list; the saved response shows `owner.entries` all empty and 63 built-in defaults); a settings save/restore, benchmark cards, the Fine-tuner leak-guard status (`ready: false` with the fetch command), FreeDive health and a fake-endpoint chat reply all worked; stop exited 0, logged each shutdown (`[ok]`, and `[skip <reason>]` for FreeDive) and printed the real copy ports; all copy ports closed. Both model-download dry-runs passed. Fresh-user checks: no write to the user profile folder from the project or tests (only the agent tool's own state folder changed); README 73 lines with 6 sections; 32 own licence/notice files byte-identical to HEAD in the clone; owner do-not-touch list empty; no personal data in own files; `.cmd`/`.sh` drive-neutral. Clone suite: fine-tune bench 405/405 active checks (18 local-only skipped), do-not-touch 327/327, coding workspace 128/128, website commands 51/51, settings v2 35/35, settings 27/27, walkthrough fixes 18/18, computer-use extras 18/18, notices 16/16, FreeDive 14/14, public bench controls 10/10, public suites 9/9, no-hardcoded-PC 4/4, stop ownership PASS, vault check PASS, `node --check` exit 0, `py_compile` exit 0. Repo vault check PASS. **Verdict: NOT READY for the Hugging Face upload step  -  one LOW gap (N6):** `Start-Bubba.cmd` and `Stop-Bubba.cmd` still say "Python 3.11 or newer" while START and README say 3.12 or newer; two text lines to fix. Observation only: a judge-model name remains in `scripts/public_bench.py` line 337 and two history notes, outside the nine-name scan. Evidence: `logs/130-release-dryrun/`; report: `GamePlan/130-release-dryrun-3.md`.
 
 Pass 131b adds [[Bubba Modes and Stop]]: Modes A to D in both pickers, sticky auto mode choice, mid-reply model switch and Chat Stop.
 

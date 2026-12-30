@@ -63,7 +63,7 @@ Date: 2026-12-27. Pass 97. No training, no real benchmark run and no browser pag
 
 ## 8. Docs and files
 
-- Changed: `config\website.json`, `scripts\website_service.py`, `scripts\finetune_bench_test.py`, `website\index.html`, `website\app.js`, `website\styles.css`, `vault\60 Website\Trainer Website.md` (stale "six tabs" and "empty data dir" corrected; pass 97 section added), `vault\20 Server and engine\Server and Ports.md` (pass 97 routes and rules added), `vault\90 Reference\Words List.md` (14 new word rows), `GamePlan\13-fix-pass4-a-code-tests.md` (moved line reference), `GamePlan\README.md` (pass 94 and 95 rows merged, pass 97 row added; file stays 80 lines).
+- Changed: `config\website.json`, `scripts\website_service.py`, `scripts\finetune_bench_test.py`, `website\index.html`, `website\app.js`, `website\styles.css`, `vault\60 Website\Trainer Website.md` (stale "six tabs" and "empty data dir" corrected; pass 97 section added), `vault\20 Server and engine\Server and Ports.md` (pass 97 routes and rules added), `vault\90 Reference\Terms\Words List.md` (14 new word rows), `GamePlan\13-fix-pass4-a-code-tests.md` (moved line reference), `GamePlan\README.md` (pass 94 and 95 rows merged, pass 97 row added; file stays 80 lines).
 - New: `vault\60 Website\Chat Model Choice Votes Panels.md` (teaching note, zero-knowledge words, wikilinks), `GamePlan\97-chat-modes-votes-panels.md` (this report).
 - Root `README.md` stays at 70 lines, untouched. Logs are under `logs\pass97-*` (ignored by git).
 - Local commit only; nothing was pushed.

@@ -29,7 +29,7 @@ Sources read first: `GamePlan\103a-composer-and-commands.md`, `website\index.htm
 - `website\styles.css`: pass 103b history/list/menu/results/delete styles using existing theme variables; 02 Chat two-column layout with grid areas; compact coding history panel and scrollable coding chat column.
 - `scripts\website_history_test.py` (new): 44 checks covering grouping/order, paging at 50, rename save/cancel, pin/unpin, archive/restore with messages and memory intact, delete refuse/erase (file, votes, change log, missions, memory), search across both tabs with jump message IDs, per-chat picks after reload, running-turn guards and static markers.
 - `scripts\coding_chat_test.py`: extended to 112 checks with 4 pass 103b checks for the coding history list, picks, pin/archive/restore, rename and delete.
-- Docs: this report, `GamePlan\README.md` (still 80 lines, one new row), `vault\60 Website\Chat Model Choice Votes Panels.md`, `vault\60 Website\Coding Workspace.md`, `vault\60 Website\Trainer Website.md`, `vault\90 Reference\Words List.md`.
+- Docs: this report, `GamePlan\README.md` (still 80 lines, one new row), `vault\60 Website\Chat Model Choice Votes Panels.md`, `vault\60 Website\Coding Workspace.md`, `vault\60 Website\Trainer Website.md`, `vault\90 Reference\Terms\Words List.md`.
 
 ## 3. Checks (real numbers, pass 103b)
 

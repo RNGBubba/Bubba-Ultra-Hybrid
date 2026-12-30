@@ -37,7 +37,7 @@ Read-only audit: wrote only this report; no code, config, vault note or existing
    - Report `GamePlan/29-fix-pass12.md:19` says stale docs and pointers are fixed; these live lines were missed.
 
 2. **The claim that each new term is defined at first use in the vault note that uses it is only partly true.**
-   - The plain-word entries exist at `vault/90 Reference/Words List.md:20-24` (Claim file, Stale-claim reclaim, Seq counter, Linger, Trailer); `Server and Ports.md:41`, `Memory Overview.md:122`, `Graph and Graph RAG.md:199`, `J-Space.md:286` and `Phase 9 - Log.md:1463` define the terms they use in context. Report `:19` says every note defines them at first use.
+   - The plain-word entries exist at `vault/90 Reference/Terms/Words List.md:20-24` (Claim file, Stale-claim reclaim, Seq counter, Linger, Trailer); `Server and Ports.md:41`, `Memory Overview.md:122`, `Graph and Graph RAG.md:199`, `J-Space.md:286` and `Phase 9 - Log.md:1463` define the terms they use in context. Report `:19` says every note defines them at first use.
    - **Counter-evidence:** `Phase 9 - Log.md:1460` uses `exclusive claim file` without a definition (the first definition is in section 31 at `:1503`); `Decision - Paths and Setup.md:159` uses `exclusive claim file` and `monotonic seq counter` with no inline definition, and `:163` uses `the bounded linger` without an inline definition; `Start Here.md:49` uses `seq` and `the linger` before the seq definition at `:50`, and Start Here has no linger definition. The Words List entry covers lookup, so this is a WARN, not a hard FAIL.
 
 ## NOTE

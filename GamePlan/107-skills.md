@@ -52,7 +52,7 @@ Date: 2026-12-27. Start HEAD: `e32a18f` (pass 106a). Light checks only: no GPU, 
 
 ## Files changed
 - New: `scripts/skills_store.py`, `scripts/website_data_check.py`, `scripts/website_data_check_test.py`, `scripts/website_skills_test.py`, `GamePlan/107-skills.md`, `vault/60 Website/Skills.md`.
-- Edited: `scripts/website_service.py`, `scripts/coding_mission.py`, `scripts/token_counter.py`, `scripts/website_reasoning_test.py`, `scripts/coding_chat_test.py`, `scripts/coding_workspace_test.py`, `scripts/website_commands_test.py`, `scripts/website_history_test.py`, `config/website.json`, `config/website-prompts.json`, `website/index.html`, `website/app.js`, `website/styles.css`, `GamePlan/README.md`, `GamePlan/13-fix-pass4-a-code-tests.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Words List.md`, `vault/Index.md`.
+- Edited: `scripts/website_service.py`, `scripts/coding_mission.py`, `scripts/token_counter.py`, `scripts/website_reasoning_test.py`, `scripts/coding_chat_test.py`, `scripts/coding_workspace_test.py`, `scripts/website_commands_test.py`, `scripts/website_history_test.py`, `config/website.json`, `config/website-prompts.json`, `website/index.html`, `website/app.js`, `website/styles.css`, `GamePlan/README.md`, `GamePlan/13-fix-pass4-a-code-tests.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Terms/Words List.md`, `vault/Index.md`.
 
 ## Checks (light, real results)
 

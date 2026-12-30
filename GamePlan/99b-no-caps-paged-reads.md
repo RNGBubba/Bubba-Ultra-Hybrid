@@ -69,13 +69,13 @@ Date: 2026-12-27. Pass 99b. Builds on pass 98 (`f0e639a`, `GamePlan\98-coding-wo
 
 - `vault\60 Website\Coding Workspace.md`: no-cap rule, where the limits live (`config\coding.json` and what `0` means), raised body limit and timeout on the coding write routes, free-space check, streaming write, paged reads, `file_info` and `search_in_file`, and the updated test counts and log names.
 - `vault\20 Server and engine\Server and Ports.md`: new pass 99b section for the raised 2 GiB body limit and 3600 s timeout on the two coding write routes only, streaming body reader, no-cap constants and new model tools.
-- `vault\90 Reference\Words List.md`: updated File tool and Snapshot rows and added paged read, read window, `file_info`, `search_in_file`, free-space check, streaming write and coding limits file.
+- `vault\90 Reference\Terms\Words List.md`: updated File tool and Snapshot rows and added paged read, read window, `file_info`, `search_in_file`, free-space check, streaming write and coding limits file.
 - `config\website.json` `_comment`: pass 99b note.
 - `GamePlan\README.md`: pass 99b row merged with the pass 98/99 row so the file stays 80 lines with six `##` sections.
 
 ## 11. Files
 
-- Changed: `scripts\coding_workspace.py`, `scripts\service_guard.py`, `scripts\website_service.py`, `website\app.js`, `website\index.html`, `scripts\coding_workspace_test.py`, `scripts\coding_chat_test.py`, `config\website.json`, `GamePlan\98-coding-workspace.md` (line references re-pointed), `GamePlan\README.md`, `vault\60 Website\Coding Workspace.md`, `vault\20 Server and engine\Server and Ports.md`, `vault\90 Reference\Words List.md`.
+- Changed: `scripts\coding_workspace.py`, `scripts\service_guard.py`, `scripts\website_service.py`, `website\app.js`, `website\index.html`, `scripts\coding_workspace_test.py`, `scripts\coding_chat_test.py`, `config\website.json`, `GamePlan\98-coding-workspace.md` (line references re-pointed), `GamePlan\README.md`, `vault\60 Website\Coding Workspace.md`, `vault\20 Server and engine\Server and Ports.md`, `vault\90 Reference\Terms\Words List.md`.
 - New: `config\coding.json`, `GamePlan\99b-no-caps-paged-reads.md`.
 - Local commit only; nothing was pushed. The stack was left running.
 

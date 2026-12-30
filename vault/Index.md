@@ -27,6 +27,15 @@ Read in this order:
 18. [[Trainer Sidecars Design]] — the design for training every sidecar from the 07 Fine-tuner: the inventory of all parts, which parts have weights and which are code only, the 12 GB method, data, downloads, export and switch-back per part, and how the tab and service would offer all of it.
 19. [[Trainer Sidecars Build]] — what was built from that design: the part picker in Settings > Fine-tuner (old 07 Fine-tuner tab) (base weights on disk, download size, method, export plan per part; missing weights cannot start), per-target config, service and worker support, the embedder and reranker trainers, the export plans per part, and what waits for the owner's go. Pass 53 (`GamePlan\53-trainer-bases-and-export-routes.md`): the embedder 0.6B, reranker 0.6B and drafter 0.8B bases are on disk with manifests and hashes; the embed/rerank export path and the 9B `--lora` / sharded-merge routes are wired. Pass 54 (`GamePlan\54-mtp-vision-lora-and-sharded-merge.md`): MTP head trainer (15 `mtp.*` tensors, ready) and vision projector trainer (6 merger tensors, off until Pillow and image rows exist), 9B `--lora` in `config\ornith.json` and the config generator, sharded merge plan script. Pass 55 (`GamePlan\55-all-bases-pillow-vision-data.md`): drafter 2B and Ornith 9B bases downloaded with manifests and hashes, Pillow 13.0.0 installed in the training Python, `trainer_data.py --kind vision` plus a 2-image sample set; all eight parts show weights present and can start; tests 105/105. Pass 56 (`GamePlan\56-real-export-commands.md`): llama.cpp b13435 conversion scripts in `training\llama.cpp` (142 files with manifest and hashes), `gguf` 0.19.0 installed in the training Python, real export commands and tool paths for every target, `--plan-only` imports no torch; tests 108/108. Pass 57 (`GamePlan\57-auto-merge-snapshots-rollback.md`): auto-merge after a completed run (switch on by default), one active model per part swapped in one step, snapshots and Rollback under `backups\auto-merge`, gated Switch memory embedder button; tests 119/119. Pass 58 (`GamePlan\58-reembed-recall-commands.md`): real `embedder_reembed_command` (`scripts\reembed_memory.py`) and `embedder_recall_command` (`scripts\recall_check.py`) set; tests 147/147. Pass 66 (`GamePlan\66-finetuning-datasets.md`): six specialty datasets under `training\data` (coding, tool usage, memory, reasoning, agentic workflow, sub-agents), five new `trainer_data.py` kinds and pass 66 tests. Pass 67 (`GamePlan\67-front-door-start-stop-control.md`): Front door control in the 03 Models tab (Start and Stop llama-swap with the launcher command and Stop-Bubba ownership rules, status/start/stop routes, 23 fake-stub checks). Pass 68 (`GamePlan\68-kill-website-button.md`): Kill website button in the header next to LOCAL ONLY with a confirm dialog; closes the stack in Stop-Bubba order with the website last, names refusals, allows localhost URLs in the site URL check, 12 `kw68_*` checks, old live stack stopped. Pass 69 (`GamePlan\69-benchmark-readiness-fix.md`): benchmark readiness uses the shared `service_guard.swap_probe` (real llama-swap v284 plain text `OK`, `/running` and `/v1/models` shapes), each "not ready now" cause has plain words and a next step, root README `/health` wording fixed, 10 `kw69_*` checks with a `.fail` copy, bench 225/225. Pass 70 (`GamePlan\70-kill-website-real-use-fix.md`): Kill website real-use fix: 0.25 s closed-port probes, every attempt logged to the site-kill.log file in the logs folder, JSON answer sent and flushed before the stop, page note line and alive check; real-process, stubborn-stub and browser checks, 4 `kw70_*` checks. Pass 71 (`GamePlan\71-benchmark-progress-bar.md`): benchmark progress bar on the 08 Benchmarks tab for every run kind: a small `progress.json` from the runner, `GET /api/benchmarks/progress`, checks done of the true totals (16; 39/32/32/39; 142), now line, elapsed and estimate after two timed checks, mode steps with the unload step named, stall line after 60 s, finish states Done / Stopped / Failed, reload truth from the file; 17 `bp71_*` checks with a `.fail` copy, bench 246/246; screenshots in `logs\browser-review-screens\progress`. Pass 72 (`GamePlan\72-public-benchmark-compare.md`): public benchmarks and the "Compare to published models" graph on the 08 Benchmarks tab: official reference table from the model cards (18 benchmarks, 6 published models, 76 published numbers, blanks left blank), pinned datasets for 7 runnable benchmarks under `<project folder>\benchmarks\data`, llama-swap runners with official scorers (Quick sample and Full, resumable, one at a time), CSS bar chart, table, notes and saved public runs; 11 benchmarks cannot run locally and say why; 12 `pb72_*` checks, bench 258/258; screenshots in `logs\browser-review-screens\fullbench`. Pass 73 (`GamePlan\73-serving-api-key.md`): the 03 Models tab's Serving box starts and stops llama-swap, shows the base URL and model IDs, and has an API key switch (on = every request needs the key, off = open) with New key; the key store and runtime config are gitignored under `config\`, and every site probe, benchmark readiness, harness helper and chat call sends the key while it is on; 18 new checks, bench 270/270, guard 122/122, launcher 26/27 (one known false), vault PASS. Pass 74 (`GamePlan\74-full-stack-public-benchmarks.md`): public benchmark runs pick Full BubbaAI stack (the real site chat path with mode wiring A to D, every part of the mode warmed and checked in `/running` before item 1, active mode only when fully loaded, tool loop, no fallback to the bare model) or Model only (the bare model through llama-swap); every run records configuration, mode, context and exact settings; both Bubba bars are labeled and shown side by side with a plain note that published scores are the bare model on its own; 10 `pb74_*` checks, bench 280/280, guard 122/122, launcher 26/27 (one known false), vault PASS; screenshots in `logs\browser-review-screens\public-stack`; code commit `fba1f67`. Pass 75 (`GamePlan\75-benchmark-chart-progress-mode-sweep.md`): the "Compare to published models" card now opens on an All benchmarks chart: every benchmark with a Bubba run in one grouped chart, one fixed muted colour per benchmark, hatched bars for Bubba 4B measured and solid bars for published scores, plain legend in words, every bar labeled with benchmark, model and run setup, published blanks stay blank; the dropdown still switches to one benchmark for a close look. Card F gets a real progress bar for every public benchmark run (true items done of total, benchmark and mode name, elapsed, estimating until 2 items finish then measured average and finish time, mode steps for the sweep). Mode picker gains All four modes (A, B, C, D): runs Mode A then B then C then D in one run, unloads the last mode's models and confirms the GPU is clear between modes, one labeled result per mode in the same run, resumable per mode and item, refuses with plain reasons when the stack is not ready or the GPU is busy, key-aware while the Serving key is on; a failed mode is marked failed with its plain reason and the sweep carries on unless nothing loads; never a fake score. 11 `pb75_*` checks and 6 guard checks, bench 291/291, guard 128/128, launcher 26/27 (one known false), vault PASS; screenshots in `logs\browser-review-screens\pb75`.
 
+## Vault batch 2 map and reading paths P1 to P4 (2026-12-29)
+
+Batch 2 added 30 notes in 6 new sub-folders under `60 Website\`, `80 Work on the project\` and `90 Reference\`. It also rewrote [[Trainer Website]] as a website map hub, moved [[Words List]] to `90 Reference\Terms\` and [[Vault Rules - HARD]] to `90 Reference\Rules and licences\`, and split later [[Phase 9 - Log]] sections 43 to 61 into [[QoL and Release Log]].
+
+- **P1 First start and operation:** [[First Start Walkthrough]], [[Launchers and Start Stop Flow]], [[Paths and Portability]], [[Fresh Project - Stack]], [[Server and Ports]].
+- **P2 Website, fine-tuning and benchmarks for a user:** [[Trainer Website]], [[Fine-tuner UI Guide]], [[Fine-tune Job Lifecycle]], [[Fine-tune Data Guard and Leak Check]], [[Benchmarks Guide]], [[Public Benchmarks and Published Scores]], [[Public-Style Suites]], [[Diagnostic Benchmark Suites]], [[Fine-tuner and Benchmarks]], [[Benchmarks]].
+- **P3 Builder and maintainer:** [[Memory Service API and Tools]], [[Memory Load Policy and Scheduling]], [[Memory Store Schema]], [[Memory Recall and Search Pipeline]], [[Memory Update Delete and Re-embed]], [[J-Space Tools and Workspace Format]], [[J-Space Retention and Pruning]], [[Trainer Engines and Training Data Pipeline]], [[Fine-tune Export, Quantize and Publish]], [[API and Route Reference]], [[Script Catalog - Website and Features]], [[Script Catalog - Tests, QA and Proofs]].
+- **P4 Release, terms and rules:** [[Release Process and Gate]], [[Release Notes, HF Upload and Public Set]], [[Clean Clone, Git LFS and History Hygiene]], [[QoL and Release Log]], [[Words List]], [[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]], [[Vault Rules - HARD]], [[Licences in Plain Words]].
+
 ## Reading paths by role (2026-12-29)
 
 Start with the beginner path above, then pick the path that fits your job. Each note defines its terms at first use.
@@ -44,6 +53,7 @@ Start with the beginner path above, then pick the path that fits your job. Each 
 - `00 Start here\`
   - [[Fresh Project - Stack]]
   - [[Python Requirements]]
+  - [[First Start Walkthrough]]
 - `10 Model\`
   - [[Main Brain - Bubba 4B]]
   - [[Drafter Slot]]
@@ -54,12 +64,21 @@ Start with the beginner path above, then pick the path that fits your job. Each 
 - `20 Server and engine\`
   - [[Server and Ports]]
   - [[Engine]]
+  - [[Launchers and Start Stop Flow]]
+  - [[Paths and Portability]]
 - `30 Memory\`
   - [[Memory Overview]]
   - [[Embedding and Reranker]]
   - [[Six Linked Tiers]]
+  - [[Memory Service API and Tools]]
+  - [[Memory Load Policy and Scheduling]]
+  - [[Memory Store Schema]]
+  - [[Memory Recall and Search Pipeline]]
+  - [[Memory Update Delete and Re-embed]]
 - `40 J-Space\`
   - [[J-Space]]
+  - [[J-Space Tools and Workspace Format]]
+  - [[J-Space Retention and Pruning]]
 - `50 Graph\`
   - [[Graph and Graph RAG]]
 - `60 Website\`
@@ -105,6 +124,17 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Context Limits and GGUF Scan]]
     - [[Add Model, Model Mapping and Swap]]
     - [[Remote Endpoints and Local Model Servers]]
+  - `Fine-tuning\`
+    - [[Fine-tuner UI Guide]]
+    - [[Fine-tune Job Lifecycle]]
+    - [[Fine-tune Data Guard and Leak Check]]
+    - [[Trainer Engines and Training Data Pipeline]]
+    - [[Fine-tune Export, Quantize and Publish]]
+  - `Benchmarks\`
+    - [[Benchmarks Guide]]
+    - [[Public Benchmarks and Published Scores]]
+    - [[Public-Style Suites]]
+    - [[Diagnostic Benchmark Suites]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]
@@ -125,6 +155,11 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Phase 8 - Log]]
     - [[Phase 9 - Log]]
     - [[Vault Organization Log - 2026-12-18]]
+    - [[QoL and Release Log]]
+  - `Releases and publishing\`
+    - [[Release Process and Gate]]
+    - [[Release Notes, HF Upload and Public Set]]
+    - [[Clean Clone, Git LFS and History Hygiene]]
   - `Phases\`
     - [[Phase 1 - Build and Server]]
     - [[Phase 2 - Load Bubba 4B]]
@@ -139,9 +174,19 @@ Start with the beginner path above, then pick the path that fits your job. Each 
   - [[Computer Use Scope and Stop]]
   - [[Do-Not-Touch List]] (Windows pass 110b; Linux and macOS lists pass 110c, report `GamePlan/110c-do-not-touch-linux-macos.md`)
 - `90 Reference\`
-  - [[Vault Rules - HARD]]
-  - [[Words List]]
-  - [[Licences in Plain Words]]
+  - `Terms\`
+    - [[Words List]]
+    - [[Words - Models and Engine]]
+    - [[Words - Website, Chat and Coding]]
+    - [[Words - Memory, J-Space and Graph]]
+    - [[Words - Training, Benchmarks, Safety and Release]]
+  - `Rules and licences\`
+    - [[Vault Rules - HARD]]
+    - [[Licences in Plain Words]]
+  - `Technical reference\`
+    - [[API and Route Reference]]
+    - [[Script Catalog - Website and Features]]
+    - [[Script Catalog - Tests, QA and Proofs]]
 
 A note marked "planned note" is a short stub. It holds the place for a full note that is written in the phase named in the stub.
 

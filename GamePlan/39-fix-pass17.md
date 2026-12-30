@@ -47,7 +47,7 @@ The removal-note convention and cleanup rules are unchanged. No evidence log or 
 
 ### H. Obsidian vault updated in the same pass
 
-Only `Start Here.md` and `Index.md` sit at the vault root; the numbered folders stay unchanged. Updated in VaultTeaching style (zero-knowledge reader, every new term defined at first use, WikiLinks): `vault\Start Here.md`, `vault\Index.md`, `vault\80 Work on the project\Decisions\Decision - Paths and Setup.md`, `vault\80 Work on the project\Logs\Phase 9 - Log.md` (new section 36), `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, and `vault\90 Reference\Words List.md` (new terms: line reference, dotted symbol, unpaired reference, closed-port stub). The note records the owner decisions A to I and the round-17 result.
+Only `Start Here.md` and `Index.md` sit at the vault root; the numbered folders stay unchanged. Updated in VaultTeaching style (zero-knowledge reader, every new term defined at first use, WikiLinks): `vault\Start Here.md`, `vault\Index.md`, `vault\80 Work on the project\Decisions\Decision - Paths and Setup.md`, `vault\80 Work on the project\Logs\Phase 9 - Log.md` (new section 36), `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, and `vault\90 Reference\Terms\Words List.md` (new terms: line reference, dotted symbol, unpaired reference, closed-port stub). The note records the owner decisions A to I and the round-17 result.
 
 ### I. State proof
 
@@ -93,7 +93,7 @@ Final live run at pass 17: `logs\fix-pass17-vault.json` and `.out`, exit 0, 12/1
 
 Code: `scripts\phase2_vault_check.py` (checker scope, dotted and unpaired refs, history handling, exact path resolution, port-like and ratio-like range and list skipping, comment line 335; new `vault_current_pass_check` spec for pass 17) and `scripts\phase9_service_guard_test.py` (seed check isolated from live claims and open ports; same line count and anchors). `scripts\service_guard.py` was not changed.
 GamePlan: `13-fix-pass4-a-code-tests.md`, `13-fix-pass4-b-docs.md`, `15-fix-pass5.md`, `17-fix-pass6.md`, `23-fix-pass9.md`, `25-fix-pass10.md`, `27-fix-pass11.md`, `29-fix-pass12.md`, `31-fix-pass13.md`, `33-fix-pass14.md`, `35-fix-pass15.md`, `37-fix-pass16.md`, `README.md`, new `39-fix-pass17.md`; the three round-17 audit reports `38-swarm-round17-a-code.md`, `38-swarm-round17-b-tests.md`, `38-swarm-round17-c-docs.md` were untracked at start and are committed with this pass.
-Vault: `vault\Start Here.md`, `vault\Index.md`, `vault\80 Work on the project\Decisions\Decision - Paths and Setup.md`, `vault\80 Work on the project\Logs\Phase 9 - Log.md`, `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, `vault\90 Reference\Words List.md`.
+Vault: `vault\Start Here.md`, `vault\Index.md`, `vault\80 Work on the project\Decisions\Decision - Paths and Setup.md`, `vault\80 Work on the project\Logs\Phase 9 - Log.md`, `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, `vault\90 Reference\Terms\Words List.md`.
 Evidence kept under `logs\`: `logs\fix-pass17-*` (backup, state check, suite logs and JSON, vault proofs, guard proofs, llama-swap validate) ; `logs\fix-pass17-vault-audit-proofs.json`, `logs\fix-pass17-vault-audit-*` and `logs\fix-pass17-fail-copy-check.json`; and `logs\fixpass17-proofs\` (13 fail copies); `logs\fixpass16-proofs\` is untouched. Scratch `tmp\fixpass17_scratch` and `tmp\_fix17*` were removed after the proofs.
 
 ## 6. Backup, state and commit

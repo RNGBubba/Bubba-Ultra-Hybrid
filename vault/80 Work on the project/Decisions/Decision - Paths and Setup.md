@@ -1,5 +1,7 @@
 # Paths and Setup (Fix Passes 1 to 19)
 
+Vault batch 2 links (2026-12-29): [[First Start Walkthrough]], [[Launchers and Start Stop Flow]], [[Paths and Portability]], [[Release Process and Gate]], [[Clean Clone, Git LFS and History Hygiene]], [[QoL and Release Log]].
+
 Status: **done 2026-12-23** (fix passes 1 to 19: code, paths, launcher, evidence, public set, start guide, licences, round-4 to round-19 fixes). Current counts are in [[Phase 9 - Log]] section 42 (section 42 holds fix pass 19; section 41 holds fix pass 18; section 36 holds fix pass 17; section 35 holds fix pass 16; section 34 holds fix pass 15; section 33 holds fix pass 14; section 32 holds fix pass 13; section 31 holds fix pass 12; section 30 holds fix pass 11; section 29 holds fix pass 10; section 28 holds fix pass 9; section 27 holds fix pass 8; section 26 holds fix pass 7; section 25 holds fix pass 6). No model was loaded and no llama-swap or model server was started. The audit FAIL items, the listed code faults, the public-set cleanup and the start guide fixes are covered by no-model logs. Details: [[Phase 9 - Log]], [[Trainer Website]], [[Memory Overview]], [[J-Space]], [[Graph and Graph RAG]], [[Words List]].
 
 ## Pass 1 (2026-12-21): code, paths and launcher

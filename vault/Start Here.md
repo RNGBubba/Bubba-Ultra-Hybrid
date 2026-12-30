@@ -28,6 +28,15 @@ The owner (mrbubba) decided on 2026-12-18: **the rebuild is completely new. The 
 14. [[Phase 9 - Log]] — the Phase 9 record (complete 2026-12-20; fix passes 1, 2, 3A, 3B, 4A, 4B, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 and 19 done 2026-12-23): final-build pre-flight, all Part 1 speed rows including Ornith 128k/256k plain and MTP, router latency, swaps, Mode D, the Part 2A memory rerun (all six sections PASS), the Part 2B J-Space and graph rerun (J-Space matrix 11/12 runs PASS with 1 FAIL kept, Modes B/C/D tool chats 9/9 PASS, graph plan 3/3, router and precedence 20/20, 12-tool pick, clean stop 16:47:20; pre-fix J-Space FAILs kept), the same-day J-Space fix and final retest (fix2, 17:42–17:48; direct 12/12, matrix 12/12, Modes B/C/D 9/9, 12-tool pick saved-value 3/3, clean stop 18:15:19), Part 3, fix pass 1 (paths/launcher), fix pass 2 (evidence, code faults, public set, start guide), fix passes 3A and 3B (vault count sync, licence texts, fresh-clone guide), fix passes 4A and 4B (round-4 code, test and doc fixes), fix pass 5 (round-5 fixes), fix pass 6 (round-6 fixes), fix pass 7 (round-7 fixes), fix pass 8 (round-8 fixes), fix pass 9 (round-9 fixes), fix pass 10 (round-10 fixes), fix pass 11 (round-11 fixes), fix pass 12 (round-12 fixes), fix pass 13 (round-13 fixes), fix pass 14 (round-14 fixes), fix pass 15 (round-15 fixes), fix pass 16 (round-16 fixes), fix pass 17 (round-17 fixes), fix pass 18 (round-18 fixes) and fix pass 19 (round-19 fixes); section 27 holds fix pass 8, section 28 holds fix pass 9, section 29 holds fix pass 10, section 30 holds fix pass 11, section 31 holds fix pass 12, section 32 holds fix pass 13, section 33 holds fix pass 14, section 34 holds fix pass 15, section 35 holds fix pass 16, section 36 holds fix pass 17, section 41 holds fix pass 18 and section 42 holds fix pass 19; sections 13 to 42.
 15. [[Vault Organization Log - 2026-12-18]] — how the vault folders are set up.
 
+## Vault batch 2 reading paths (2026-12-29)
+
+Batch 2 added 30 notes in 6 new sub-folders, rewrote [[Trainer Website]] as a website map hub, moved [[Words List]] to `90 Reference\Terms\` and [[Vault Rules - HARD]] to `90 Reference\Rules and licences\`, and split later [[Phase 9 - Log]] sections 43 to 61 into [[QoL and Release Log]]. Pick a path:
+
+- **P1 First start and operation:** [[First Start Walkthrough]], [[Launchers and Start Stop Flow]], [[Paths and Portability]], [[Fresh Project - Stack]], [[Server and Ports]].
+- **P2 Website, fine-tuning and benchmarks for a user:** [[Trainer Website]], [[Fine-tuner UI Guide]], [[Fine-tune Job Lifecycle]], [[Fine-tune Data Guard and Leak Check]], [[Benchmarks Guide]], [[Public Benchmarks and Published Scores]], [[Public-Style Suites]], [[Diagnostic Benchmark Suites]], [[Fine-tuner and Benchmarks]], [[Benchmarks]].
+- **P3 Builder and maintainer:** [[Memory Service API and Tools]], [[Memory Load Policy and Scheduling]], [[Memory Store Schema]], [[Memory Recall and Search Pipeline]], [[Memory Update Delete and Re-embed]], [[J-Space Tools and Workspace Format]], [[J-Space Retention and Pruning]], [[Trainer Engines and Training Data Pipeline]], [[Fine-tune Export, Quantize and Publish]], [[API and Route Reference]], [[Script Catalog - Website and Features]], [[Script Catalog - Tests, QA and Proofs]].
+- **P4 Release, terms and rules:** [[Release Process and Gate]], [[Release Notes, HF Upload and Public Set]], [[Clean Clone, Git LFS and History Hygiene]], [[QoL and Release Log]], [[Words List]], [[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]], [[Vault Rules - HARD]], [[Licences in Plain Words]].
+
 ## Where things are
 
 - Root: only this note and [[Index]].
@@ -44,7 +53,7 @@ Phase 0 is the first step in the work plan (`<project folder>\GamePlan\01-gamepl
 
 ## Words used here
 
-Every technical word in this vault has a plain meaning in [[Words List]] (in `90 Reference\`). If a word is missing there, add it to the list.
+Every technical word in this vault has a plain meaning in [[Words List]] (in `90 Reference\Terms\`) or one of its four domain glossaries. If a word is missing, add it to the right domain glossary.
 
 ## Current state
 

@@ -274,7 +274,7 @@ Then:
 - Add the same sentence to `vault/60 Website/Coding Workspace.md` (link the new note there too, so it is not an orphan).
 - After writing, run `python -B scripts/phase2_vault_check.py` (not during this audit; it writes logs) and record the result in the pass report.
 
-### 5.7 `vault/90 Reference/Words List.md` — new rows
+### 5.7 `vault/90 Reference/Terms/Words List.md` — new rows
 
 Append to the main table (the file has CRLF line endings; match the existing `| Word | Plain meaning |` rows):
 

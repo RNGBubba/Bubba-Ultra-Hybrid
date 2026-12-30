@@ -61,7 +61,7 @@ Headless Chromium on a temporary site copy with a temporary data folder and a fa
 - `website\index.html`, `website\styles.css`, `website\app.js`: two new selects, mode badge, meta line tier and note, payload fields, 20-message client history window, change state words (`pending approval`, `applied · undoable`), tree and tab refresh after Keep, restore and reset of selects per chat.
 - `GamePlan\98-coding-workspace.md`: line refs re-pointed for pass 100a.
 - `scripts\coding_chat_test.py`: fake graph server, `acceptance: "auto"` on the old write tests, 37 new checks, logs renamed to `logs\pass100a-*`.
-- `vault\60 Website\Coding Workspace.md`, `vault\90 Reference\Words List.md`, `GamePlan\README.md`, `config\website.json` comment: updated for pass 100a.
+- `vault\60 Website\Coding Workspace.md`, `vault\90 Reference\Terms\Words List.md`, `GamePlan\README.md`, `config\website.json` comment: updated for pass 100a.
 
 ## What the owner must do
 

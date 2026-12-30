@@ -29,7 +29,7 @@ Sources read first: `GamePlan\102-audit-fixes.md`, `website\index.html`, `websit
 - `scripts\coding_chat_test.py`: static markers updated for the new options/forms and the Auto attachment expectation (`memory+graph` beside the file tools).
 - `scripts\website_commands_test.py` (new): 46 checks covering the command core in Node, command files and reload, Tools All and new Auto, reasoning tiers on 02 Chat, project link, endpoints, fake chat-completions compatible calls, key masking/logging and Quick Prompts gone.
 - `scripts\phase8_logic_check.py`: old single-service Auto assertions replaced with Auto memory + graph, J-Space on earlier steps or "last time", and `all`.
-- Docs: this report, `GamePlan\README.md` (still 80 lines, one new row), `vault\60 Website\Trainer Website.md`, `vault\60 Website\Coding Workspace.md`, `vault\60 Website\Chat Model Choice Votes Panels.md`, `vault\90 Reference\Words List.md`, `config\website.json` and `config\coding.json` comments.
+- Docs: this report, `GamePlan\README.md` (still 80 lines, one new row), `vault\60 Website\Trainer Website.md`, `vault\60 Website\Coding Workspace.md`, `vault\60 Website\Chat Model Choice Votes Panels.md`, `vault\90 Reference\Terms\Words List.md`, `config\website.json` and `config\coding.json` comments.
 
 ## 3. Checks (real numbers, pass 103a)
 

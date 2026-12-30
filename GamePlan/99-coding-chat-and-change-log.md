@@ -68,7 +68,7 @@ Date: 2026-12-27. Pass 99. Builds on pass 98 (`f0e639a`, `GamePlan\98-coding-wor
 - `vault\60 Website\Coding Workspace.md`: new word rows (coding chat, context chip, file tool, change log, snapshot, Keep, Undo, diff) and sections on the coding chat, file tools, change log with Keep and Undo, and the diff view.
 - `vault\60 Website\Trainer Website.md`: pass 99 section on the right chat column, Auto rule, shared reply foot, context chip, file tools, change log, Keep and Undo, diff and limits.
 - `vault\20 Server and engine\Server and Ports.md`: pass 99 routes, changed routes, prompt caps, file tools and on-disk folders.
-- `vault\90 Reference\Words List.md`: coding chat, context chip, file tool, change log, snapshot, Keep, Undo, diff.
+- `vault\90 Reference\Terms\Words List.md`: coding chat, context chip, file tool, change log, snapshot, Keep, Undo, diff.
 - `GamePlan\README.md`: loop-log row for pass 99, merged with the pass 98 row so the file stays at 80 lines. Root `README.md`: Coding bullet now names the coding chat and the Change log with Keep and Undo, still about 70 lines. `config\website.json` `_comment`: pass 99 note.
 
 ## 10. Deferred and next

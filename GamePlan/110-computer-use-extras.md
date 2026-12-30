@@ -17,7 +17,7 @@ Date: 2026-12-27. Start HEAD: `e5daf68` (pass 109, built-in browser). FreeDive's
 ## 2. Files changed
 
 - New: `scripts/computer_use_extras_test.py`, `GamePlan/110-computer-use-extras.md`.
-- Edited: `scripts/freedive_bridge.py`, `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_fake_helper.py`, `scripts/website_service.py`, `scripts/website_settings.py`, `scripts/token_counter.py`, `config/freedive.json`, `config/computer-scope.json`, `website/index.html`, `website/app.js`, `website/styles.css`, `README.md`, `GamePlan/README.md`, `vault/60 Website/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Words List.md`.
+- Edited: `scripts/freedive_bridge.py`, `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_fake_helper.py`, `scripts/website_service.py`, `scripts/website_settings.py`, `scripts/token_counter.py`, `config/freedive.json`, `config/computer-scope.json`, `website/index.html`, `website/app.js`, `website/styles.css`, `README.md`, `GamePlan/README.md`, `vault/60 Website/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Terms/Words List.md`.
 
 ## 3. Settings added
 

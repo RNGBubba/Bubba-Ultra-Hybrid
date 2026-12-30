@@ -37,7 +37,7 @@ Exact search over the whole repo with hidden and ignored files:
 
 | File | Lines | Names | Class / action |
 | --- | --- | --- | --- |
-| `backups/main/2026-12-18/vault/90 Reference/Vault Rules - HARD.md` | 47 | N1–N6 | ignored backup; old vault rule; left as backup |
+| `backups/main/2026-12-18/vault/90 Reference/Rules and licences/Vault Rules - HARD.md` | 47 | N1–N6 | ignored backup; old vault rule; left as backup |
 | `backups/main/2026-12-18/vault/Index.md` | 73 | N1–N6 | ignored backup; old vault index; left as backup |
 | `backups/slot1/2026-12-27/pass110c-sources/vault/.obsidian/workspace.json` (backup rotated out in pass 127) | 30, 224 | N7 | ignored backup workspace state; left as backup |
 | `backups/slot1/2026-12-27/vault/.obsidian/workspace.json` | 30, 224 | N7 | ignored backup workspace state; left as backup |

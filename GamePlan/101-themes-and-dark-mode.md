@@ -58,7 +58,7 @@ Headless Chromium (`chrome-headless-shell` build 1255) on a temporary site copy 
 - `website\\app.js`: theme storage and selector logic, `initTheme()` first in `init()`, chart fallback variable.
 - `website\\vendor\\codemirror.bundle.js`: theme, syntax highlight and bracket theme blocks use CSS variables.
 - New `scripts\\website_theme_test.py` (28 checks).
-- `vault\\60 Website\\Trainer Website.md` (Themes section), `vault\\90 Reference\\Words List.md` (theme words), `GamePlan\\README.md` (last loop-log row updated, still 80 lines), this report.
+- `vault\\60 Website\\Trainer Website.md` (Themes section), `vault\\90 Reference\\Terms\\Words List.md` (theme words), `GamePlan\\README.md` (last loop-log row updated, still 80 lines), this report.
 - QA screenshots `logs\\qa\\pass101-*.png` (40 files); logs `logs\\pass101-website-theme-test.txt/.json`, `logs\\pass101-coding-chat-test-run.txt`, `logs\\pass101-coding-workspace-test-run.txt`, `logs\\pass101-coding-mission-test-run.txt`, `logs\\backup-20261226-231141.txt`.
 
 ## What the owner must do

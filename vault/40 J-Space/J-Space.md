@@ -305,8 +305,13 @@ No model was loaded. The `seq` counter is now saved in `.seq_counter` under the 
 - [[Benchmarks]]
 - [[Fresh Project - Stack]]
 - [[Words List]]
+- [[J-Space Tools and Workspace Format]]
+- [[J-Space Retention and Pruning]]
+- [[Words - Memory, J-Space and Graph]]
 ## Fix pass 16 (2026-12-22, no GPU): definitions and licence scan
 
 No code change in J-Space. The heading above now defines `seq` at its first use (`seq` is a stored counter that only goes up; it breaks timestamp ties). The vault strict control scan now covers all 12 files under `LICENSES\`, including the 7 model-licence files under `LICENSES\models\`, and the live public-file count is 261. Details: [[Phase 9 - Log]] section 35 and `GamePlan\37-fix-pass16.md`.
 
 - [[Index]]
+- [[J-Space Tools and Workspace Format]]
+- [[J-Space Retention and Pruning]]

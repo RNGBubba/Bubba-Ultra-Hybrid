@@ -57,7 +57,7 @@ Line numbers are the current line after edits. Each row's Count is the number of
 | 16 | `vault/60 Website/Coding Workspace.md` | 15, 18, 165, 167, 171 | 5 mentions of 03 Coding | 02 Coding | Website HTML/JS | 5 |
 | 17 | `vault/60 Website/Coding Workspace.md` | 144 | Workspace test 119 checks, chat test 108 checks | 128/128 and 112/112 now | Ran `coding_workspace_test.py` and `coding_chat_test.py` | 2 |
 | 18 | `vault/60 Website/Token Limits and Resume.md` | 15 (two rows), 32 | 03 Coding; Agents editor tab 10 | 02 Coding; 04 Agents (tab 10 before pass 111) | Website HTML/JS tabs | 3 |
-| 19 | `vault/90 Reference/Words List.md` | 217, 220, 234, 280, 290, 308, 335, 341, 347, 375, 386 | Nine page tabs; "Tab 10 Agents"; ten mentions of 03 Coding | Five page tabs; 04 Agents; 02 Coding | Website HTML/JS tabs | 11 |
+| 19 | `vault/90 Reference/Terms/Words List.md` | 217, 220, 234, 280, 290, 308, 335, 341, 347, 375, 386 | Nine page tabs; "Tab 10 Agents"; ten mentions of 03 Coding | Five page tabs; 04 Agents; 02 Coding | Website HTML/JS tabs | 11 |
 | 20 | `vault/60 Website/Agent Hub.md` | 24, 35 | Two mentions of 03 Coding | 02 Coding | Website HTML/JS | 2 |
 | 21 | `vault/60 Website/Built-in Browser.md` | 14, 24 | Two mentions of 03 Coding | 02 Coding | Website HTML/JS | 2 |
 | 22 | `vault/60 Website/Agent Concurrency and Resource Guard.md` | 35 | One mention of 03 Coding | 02 Coding | Website HTML/JS | 1 |
@@ -121,7 +121,7 @@ Line numbers are the current line after edits. Each row's Count is the number of
 4. `GamePlan/89-closing-audit-code.md`: five `benchmark_service.py` line references did not match the live file and its moved symbols.
 5. `GamePlan/90`, `92`, `93` audit reports: five more `benchmark_service.py` line references stale against the live shift (`diagnostic_bench_state`, self-test calls, scorer helper, `seed_prior`, `_active.discard`).
 6. `START.md`: seven wrong current-navigation claims (Folders tab, 03 Coding, pass 98 tab numbers as current, 08 Fine-tuner / 09 Benchmarks tabs).
-7. `vault/60 Website/Coding Workspace.md`, `vault/90 Reference/Words List.md` and eight other vault notes: many current lines still said 03 Coding, nine tabs, or Tab 10 Agents after pass 111 moved to five tabs with 02 Coding and 04 Agents.
+7. `vault/60 Website/Coding Workspace.md`, `vault/90 Reference/Terms/Words List.md` and eight other vault notes: many current lines still said 03 Coding, nine tabs, or Tab 10 Agents after pass 111 moved to five tabs with 02 Coding and 04 Agents.
 8. `vault/60 Website/Fine-tuner and Benchmarks.md`, `vault/70 Tests and benchmarks/Benchmarks.md`, `vault/20 Server and engine/Server and Ports.md`, `vault/Index.md`: Fine-tuner/Benchmarks still described as top-bar tabs and nine-tab layout; stale pass 116 vault-check FAIL/old PDF path in the notes.
 9. Test counts: current notes claimed workspace 119, chat 108, theme 35, do_not_touch 21/32; live counts are 128, 112, 38, 327. Also `Start Here.md` smoke 35/35 vs live 36/36.
 10. `website_commands_test.py` 46/46 PASS claims vs live 45 of 46 FAIL after pass 118; docs now record the failure, code/test untouched because this pass is read-only on code. Plus stale `LICENSES/NVIDIA-CUDA-13.5-EULA.pdf` path and vault-check FAIL statements in passes 116/117 superseded by top notes.

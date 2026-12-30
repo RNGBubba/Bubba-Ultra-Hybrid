@@ -37,7 +37,7 @@ This audit is read-only. I did not run `scripts/phase2_vault_check.py`, because 
 - **Fix:** follow the one-row-per-report rule. Give 100a, 100b and 101 their own rows and trim or merge old grouped rows so the file stays at exactly 80 lines. If the rule is meant as "one row per loop", write that rule in the README so later passes know.
 
 **M3. The checkpoint rule is stated too narrowly.**
-- **Where:** `GamePlan/100b-long-missions.md` line 8; `vault/60 Website/Coding Workspace.md` line 130; `vault/90 Reference/Words List.md` line 256.
+- **Where:** `GamePlan/100b-long-missions.md` line 8; `vault/60 Website/Coding Workspace.md` line 130; `vault/90 Reference/Terms/Words List.md` line 256.
 - **What is wrong:** all three say the checkpoint file is written after a passing check. The code also writes it in ask mode when the mission moves to `waiting_user`: the call is at `scripts/coding_mission.py` line 767 and the log event is at line 768. The passing-check write is at line 959. The same report says so at line 47 ("writes a progress checkpoint").
 - **Fix:** change all four places (and the report at line 8) to: "The checkpoint is written after a passing step check, and in ask mode when the mission waits at `waiting_user`."
 
@@ -109,12 +109,12 @@ This audit is read-only. I did not run `scripts/phase2_vault_check.py`, because 
 - **Fix:** "any active mission becomes `paused`".
 
 **m12. Two site state labels are not in the Words List.**
-- **Where:** `vault/90 Reference/Words List.md` lines 236, 243 and 259.
+- **Where:** `vault/90 Reference/Terms/Words List.md` lines 236, 243 and 259.
 - **What is wrong:** the page shows "pending approval" and "applied · undoable" (`website/app.js` line 6936; 100a report line 24) and "Waiting for you" for `waiting_user` (`website/app.js` line 6736). These labels are not in the Words List. The audit rule says every new word used by the site is in the Words List.
 - **Fix:** add those labels to the Change log, Keep and `waiting_user` rows (or add a row for each).
 
 **m13. Theme terms lack a plain meaning in the glossary.**
-- **Where:** `vault/90 Reference/Words List.md` lines 268 and 270; `vault/60 Website/Trainer Website.md` lines 295 and 311.
+- **Where:** `vault/90 Reference/Terms/Words List.md` lines 268 and 270; `vault/60 Website/Trainer Website.md` lines 295 and 311.
 - **What is wrong:** `aria-pressed` and `prefers-color-scheme` have no plain meaning in the glossary, and CSP is used in the vault without a plain meaning anywhere (the words "Content Security Policy" appear in no vault note). `VaultTeaching.md` asks for a plain meaning at first use.
 - **Fix:** add short plain meanings, for example: "`aria-pressed` tells a screen reader whether a button is on"; "`prefers-color-scheme` is the browser's report of the system light or dark setting"; "CSP (Content Security Policy) is the browser rule list that says which sources the page may load".
 

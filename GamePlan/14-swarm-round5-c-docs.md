@@ -28,9 +28,9 @@ Still blocking: the current-state test counts in several vault notes are stale a
 | W6 Test-PC numbers lack source/date | **PARTLY** | Python 3.15.2 dated at `START.md:9`; GPU/RAM dated 2026-12-17 with log lines in `Benchmarks.md:19-22` and `START.md:11-12`; NVIDIA-SMI 621.40 / CUDA driver 13.5 still has no raw line in `logs/` and is marked TODO (owner) at `START.md:11` and `Benchmarks.md:23`. |
 | W7 Git LFS prerequisite missing | **CLOSED** | `START.md:28` ("Git LFS first": `git lfs install` before cloning, pointer-file warning, release-archive fallback with size check) and `README.md:23`. |
 | N1 README LFS wording | **CLOSED** | `README.md:23`: all 148 tool files are in `tools/`; the 33 DLLs use Git LFS; `START.md:39` keeps the split; `git lfs ls-files` = 33; tracked tools = 148. |
-| N2 START Words List link, Git LFS glossary | **CLOSED** | `START.md:4` links `Words List`; `vault/90 Reference/Words List.md:45` has the Git LFS row. |
+| N2 START Words List link, Git LFS glossary | **CLOSED** | `START.md:4` links `Words List`; `vault/90 Reference/Terms/Words List.md:45` has the Git LFS row. |
 | N3 `GamePlan/README.md` round-4 rows | **PARTLY** | `GamePlan/README.md:21` covers `12-swarm-round4-*.md` and `13-fix-pass4-b-docs.md` but not `13-fix-pass4-a-code-tests.md`; the loop-log row `:70` still says "fix passes 1, 2 and 3 done". File is 70 lines. See WARN 3. |
-| N4 Words List measured rows | **OPEN** (optional) | `vault/90 Reference/Words List.md:12-13` still holds the two measured Mode-budget rows. |
+| N4 Words List measured rows | **OPEN** (optional) | `vault/90 Reference/Terms/Words List.md:12-13` still holds the two measured Mode-budget rows. |
 | N5 Historical closure pointers | **OPEN** (optional) | No closure lines added to old "What Phase 9 still needs" lists or `Phase 1 - Log.md:76` (fix pass 4B report says not done). |
 | N6 6-step fresh-start proof | **OPEN** | No proof log in `logs/` (`ls logs | grep -i "fresh\|phase10"` = none); `GamePlan/00-END-GOAL.md:127` `[ ]`. Cannot run here (no GPU, no model load, no stack start). |
 | N7 Upstream `llama-connect.exe` copyright string | **OPEN** (owner decision) | Only tracked hit for the owner's first name is inside `tools/llama.cpp/b13435/llama-connect.exe` (upstream third-party copyright, a different person), present at HEAD and in every commit that contains `tools/`. 0 hits in tracked text files, vault notes, commit messages and git identities. |
@@ -120,7 +120,7 @@ Every stored text is byte-identical to the live source fetched on 2026-12-21; di
 - **Exact fix:** optional: add "(logs later rerun by fix pass 4A: 60/60, 73/73, 31/31, 21/21)" once in each historical section, or point to `Phase 9 - Log.md` section 23.
 
 ### NOTE 5 — Old `...` paths remain in older vault notes
-- **Where:** e.g. `vault/Start Here.md:3,41,55,57,58`, `vault/00 Start here/Fresh Project - Stack.md:2,9,19,28,30,31,55`, `vault/30 Memory/Memory Overview.md:16,18,101`, `vault/30 Memory/Six Linked Tiers.md:3,45,62`, `vault/90 Reference/Words List.md:5`.
+- **Where:** e.g. `vault/Start Here.md:3,41,55,57,58`, `vault/00 Start here/Fresh Project - Stack.md:2,9,19,28,30,31,55`, `vault/30 Memory/Memory Overview.md:16,18,101`, `vault/30 Memory/Six Linked Tiers.md:3,45,62`, `vault/90 Reference/Terms/Words List.md:5`.
 - **Why it matters:** a stranger sees the author's drive letter; the reader notes at `Start Here.md:7` and `Index.md:5` explain it, and no config or script uses it for the run path, so it does not break a clone.
 - **Exact fix:** optional: in the most-read notes (Start Here, Fresh Project - Stack, Memory Overview, Words List) add `(author's folder)` or replace with `config\paths.json` folder names; keep history in the logs.
 

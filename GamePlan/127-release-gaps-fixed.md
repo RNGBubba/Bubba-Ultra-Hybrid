@@ -58,7 +58,7 @@ Date: 2026-12-27. Start HEAD: `9aaa3500d9f9b3be4149e04531df41e33e34d7b0` (pass 1
 ## Gap 8 (Git LFS count and ZIP pointers)
 
 - **Truth:** `git lfs ls-files` = 54 DLLs: 33 under `tools/llama.cpp/b13435/` and 21 under `tools/freedive/vendor/`.
-- **Change:** README lines 26-27 (count 54, plain warning that a GitHub-style ZIP gives pointer files and to use `git clone` + `git lfs install`, or the release archives in START); START line 29 (same warning and git clone steps, plus the 33+21 split) and line 42 (rule covers 54 DLLs); `vault/90 Reference/Words List.md:53` and `vault/00 Start here/Fresh Project - Stack.md:28` updated to 54 DLLs / 150 tool files.
+- **Change:** README lines 26-27 (count 54, plain warning that a GitHub-style ZIP gives pointer files and to use `git clone` + `git lfs install`, or the release archives in START); START line 29 (same warning and git clone steps, plus the 33+21 split) and line 42 (rule covers 54 DLLs); `vault/90 Reference/Terms/Words List.md:53` and `vault/00 Start here/Fresh Project - Stack.md:28` updated to 54 DLLs / 150 tool files.
 - **Verified:** `git lfs ls-files | wc -l` = 54; `git ls-files benchmarks/data` = 6 files; docs line-check above.
 
 ## Gap 9 (small doc/reference mismatches)
@@ -101,6 +101,6 @@ Not checked in this pass: real model load, real training/export (no GPU, no mode
 
 - Scripts/tests: `scripts/public_bench.py`, `scripts/stop_bubba.py`, `scripts/website_settings_v2_test.py`, `scripts/website_mcp_test.py`, `scripts/finetune_bench_test.py`, `scripts/phase9_stop_ownership_test.py`.
 - Config/root: `.gitignore`, `config/finetune.json`, `requirements.txt`, `README.md`, `START.md`, `research/do-not-touch-sources.md`.
-- Vault: `vault/Start Here.md`, `vault/60 Website/Trainer Website.md`, `vault/60 Website/Fine-tuner and Benchmarks.md`, `vault/60 Website/Fine-tuning Datasets.md`, `vault/00 Start here/Python Requirements.md`, `vault/00 Start here/Fresh Project - Stack.md`, `vault/70 Tests and benchmarks/Benchmarks.md`, `vault/90 Reference/Words List.md`.
+- Vault: `vault/Start Here.md`, `vault/60 Website/Trainer Website.md`, `vault/60 Website/Fine-tuner and Benchmarks.md`, `vault/60 Website/Fine-tuning Datasets.md`, `vault/00 Start here/Python Requirements.md`, `vault/00 Start here/Fresh Project - Stack.md`, `vault/70 Tests and benchmarks/Benchmarks.md`, `vault/90 Reference/Terms/Words List.md`.
 - GamePlan: new pass 127 report; banned-name wording in reports 66, 72, 74b, 76, 78, 80, 81, 90, Audit-freedive-code, Audit-freedive-tests, 126; rotated-backup notes in 110e to 125 report lines; line refs in 13 and 15; `<user>` path in 113.
 - Local data (not shipped): `training/data/agent-trajectories`, `training/data/subagent-pairs` (renamed from the old labels) and their local manifest JSON copies; git index entries removed for `logs/` and `BaseResearch/` (files stay on disk).

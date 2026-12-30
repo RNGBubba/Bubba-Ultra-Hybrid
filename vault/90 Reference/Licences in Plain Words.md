@@ -3,6 +3,8 @@
 Status: added 2026-12-27 (pass 115); updated 2026-12-27 (pass 117); updated 2026-12-28 (pass 136). Part: Reference. Folder: `90 Reference\`.
 Plain words for other terms are in [[Words List]]. Related: [[Start Here]], [[Fine-tuner and Benchmarks]], [[Python Requirements]], [[Index]].
 
+Vault batch 2 links (2026-12-29): [[Release Process and Gate]], [[Release Notes, HF Upload and Public Set]], [[Clean Clone, Git LFS and History Hygiene]], [[Words - Training, Benchmarks, Safety and Release]].
+
 ## What a licence is
 
 A licence is the rule set the maker of a program or model gives you for using it. Several parts of BubbaAI are not made by this project: llama.cpp, llama-swap, the website editor bundle, FreeDive and its Python runtime, and the upstream models. Each one has its own licence.

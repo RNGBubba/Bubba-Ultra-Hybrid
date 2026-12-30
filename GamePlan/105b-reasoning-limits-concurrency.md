@@ -96,7 +96,7 @@ Sizes and skins: 1920x1080 and 1366x768, light and dark (6 shots each, 24 total)
 - New: `scripts/model_reasoning.py`, `scripts/token_limits.py`, `scripts/agent_concurrency.py`, `scripts/freedive_orchestrator.py`, `config/concurrency.json`, `config/model-cards.json`, `scripts/website_reasoning_test.py`, `scripts/website_limits_test.py`, `scripts/website_concurrency_test.py`.
 - Edited: `scripts/website_service.py`, `scripts/website_settings.py`, `scripts/coding_chat_test.py`, `scripts/website_commands_test.py`, `scripts/website_agents_test.py`, `config/coding.json`, `config/freedive.json`, `website/index.html`, `website/app.js`, `website/styles.css`, `GamePlan/README.md`, `GamePlan/13-fix-pass4-a-code-tests.md`.
 - New vault notes: `vault\60 Website\Model Reasoning Levels.md`, `vault\60 Website\Token Limits and Resume.md`, `vault\60 Website\Agent Concurrency and Resource Guard.md`.
-- Updated vault notes: `vault\60 Website\Agent Hub.md`, `vault\60 Website\Token Usage Counter.md`, `vault\60 Website\FreeDive Computer Use.md`, `vault\60 Website\Trainer Website.md`, `vault\90 Reference\Words List.md`, `vault\Index.md`.
+- Updated vault notes: `vault\60 Website\Agent Hub.md`, `vault\60 Website\Token Usage Counter.md`, `vault\60 Website\FreeDive Computer Use.md`, `vault\60 Website\Trainer Website.md`, `vault\90 Reference\Terms\Words List.md`, `vault\Index.md`.
 - New report: `GamePlan\105b-reasoning-limits-concurrency.md` (this file).
 - New data on first real run: `website\data\usage\limits.json` and `resume_state.json` when limits are used (created in temp only by tests; no test writes real data).
 

@@ -69,7 +69,7 @@ Not run: no model load, no GPU work, no stack start, no real model call, no inte
 ## 6. Files changed
 
 - New: `scripts/theme_store.py`, `scripts/website_settings_v2_test.py`, `GamePlan/111-settings-themes-agent-roles.md`, `vault/60 Website/Settings.md`, `vault/60 Website/Themes.md`.
-- Edited: `scripts/agent_hub.py`, `scripts/website_service.py`, `scripts/website_settings.py`, `website/index.html`, `website/app.js`, `website/styles.css`, `website/theme-boot.js`, `scripts/website_settings_test.py`, `scripts/website_theme_test.py`, `scripts/website_agents_test.py`, `scripts/coding_workspace_test.py`, `scripts/launcher_check.py`, `GamePlan/13-fix-pass4-a-code-tests.md`, `GamePlan/README.md`, `README.md`, `vault/60 Website/Agent Hub.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Words List.md`, `vault/Index.md`.
+- Edited: `scripts/agent_hub.py`, `scripts/website_service.py`, `scripts/website_settings.py`, `website/index.html`, `website/app.js`, `website/styles.css`, `website/theme-boot.js`, `scripts/website_settings_test.py`, `scripts/website_theme_test.py`, `scripts/website_agents_test.py`, `scripts/coding_workspace_test.py`, `scripts/launcher_check.py`, `GamePlan/13-fix-pass4-a-code-tests.md`, `GamePlan/README.md`, `README.md`, `vault/60 Website/Agent Hub.md`, `vault/60 Website/Trainer Website.md`, `vault/90 Reference/Terms/Words List.md`, `vault/Index.md`.
 
 ## 7. What the owner must try by hand
 

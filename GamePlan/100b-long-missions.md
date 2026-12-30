@@ -90,7 +90,7 @@ Both show the Mission panel (`Waiting for you`), the goal box, Start/Pause/Stop/
 - `config\coding.json`: six mission budget keys and comment note.
 - `website\index.html`, `website\styles.css`, `website\app.js`: Mission panel, styles, poll and controls.
 - `scripts\coding_chat_test.py`: 3 new checks and pass 100b log names. `scripts\coding_workspace_test.py`: 1 new check and pass 100b log names.
-- `vault\60 Website\Coding Workspace.md` (Missions section and updated files/tests), `vault\90 Reference\Words List.md` (new mission words), `GamePlan\README.md` (last loop-log row updated, still 80 lines), this report.
+- `vault\60 Website\Coding Workspace.md` (Missions section and updated files/tests), `vault\90 Reference\Terms\Words List.md` (new mission words), `GamePlan\README.md` (last loop-log row updated, still 80 lines), this report.
 - QA screenshots `logs\qa\pass100b-1920x1080.png` and `logs\qa\pass100b-1366x768.png`.
 
 ## What the owner must do
