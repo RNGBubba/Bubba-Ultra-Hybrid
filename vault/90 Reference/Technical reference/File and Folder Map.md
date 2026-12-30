@@ -21,7 +21,7 @@ At the 2026-12-29 audit the tracked tree held 2,914 files, about 1.04 GB. Most o
 | `benchmarks\` | 6 public-style sample and manifest files under `benchmarks\data\`; vendor packages and runs stay local. | Samples only |
 | `research\` | One research file. | Yes |
 | Root files | `README.md`, `START.md`, `LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, `THIRD-PARTY-NOTICES.md`, `VaultTeaching.md`, `requirements.txt`, `.gitignore`, `.gitattributes`. | Yes |
-| Launchers and download scripts | `Start-Bubba.cmd`/`.sh`, `Start-BubbaAI.cmd`/`.sh`, `Stop-Bubba.cmd`/`.sh`, `download-bubba.cmd`/`.sh`. | Yes |
+| Launchers and download scripts | `Start-Bubba.cmd`/`.sh`, `Stop-Bubba.cmd`/`.sh`, `download-bubba.cmd`/`.sh`. | Yes |
 
 ## Local and runtime folders (not tracked)
 

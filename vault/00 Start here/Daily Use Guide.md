@@ -11,9 +11,8 @@ See [[Words - Website, Chat and Coding]] and [[Words - Models and Engine]].
 
 ## Start and stop
 
-1. Double-click `Start-BubbaAI.cmd` or `Start-Bubba.cmd`. They are the same start file, and
-   both run the first-start wizard on the first run (see [[First Start Walkthrough]]). Later
-   runs ask nothing. From Git Bash on Windows use `bash Start-BubbaAI.sh` or
+1. Double-click `Start-Bubba.cmd`. It runs the first-start wizard on the first run (see
+   [[First Start Walkthrough]]). Later runs ask nothing. From Git Bash on Windows use
    `bash Start-Bubba.sh`.
 2. The launcher starts the local services and then opens `http://127.0.0.1:8089/` in your
    default browser. Add `--no-browser` to skip the browser open; the address is still printed.
@@ -50,7 +49,7 @@ optional helper. See [[Paths and Portability]].
 
 ## A normal day
 
-- Morning: run `Start-BubbaAI.cmd`. The page opens on Home. Live model and service state
+- Morning: run `Start-Bubba.cmd`. The page opens on Home. Live model and service state
   shows whether memory (8084), J-Space (8087), graph (8088) and the website (8089) answer.
 - Ask a short question in 01 Chat. The first answer loads `bubba-4b` through llama-swap on
   port 8080. A heavy coding request can swap in `bubba-9b`.

@@ -3,13 +3,13 @@
 Status: written 2026-12-30 for vault batch 3. Level: User and Maintainer. Path: P2 and P4.
 Folder: `60 Website\Site operations and security\`.
 
-This note is a diagnosis tree for the local website. A **launcher** is one of the start or stop files a user runs, such as `Start-BubbaAI.cmd` or `Stop-Bubba.cmd`. The GPU is the graphics card that runs the model. A backup **slot** is one of five rotating backup folders. Start with the symptom, check the likely cause, then apply the fix. Make a backup before any repair that changes files: `python -B scripts/backup.py --label "before repair"`. The backup tool verifies the copy before it rotates an old slot.
+This note is a diagnosis tree for the local website. A **launcher** is one of the start or stop files a user runs, such as `Start-Bubba.cmd` or `Stop-Bubba.cmd`. The GPU is the graphics card that runs the model. A backup **slot** is one of five rotating backup folders. Start with the symptom, check the likely cause, then apply the fix. Make a backup before any repair that changes files: `python -B scripts/backup.py --label "before repair"`. The backup tool verifies the copy before it rotates an old slot.
 
 ## Symptom to cause to fix
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Site does not open on `http://127.0.0.1:8089` | The stack is not running, or the website service failed at start | Run the launcher (`Start-BubbaAI.cmd` or the `.sh` wrapper). Read the launcher output. Run `python -B scripts/launcher_check.py` for a light check on a temporary port with a fake llama-swap. |
+| Site does not open on `http://127.0.0.1:8089` | The stack is not running, or the website service failed at start | Run the launcher (`Start-Bubba.cmd` or `Start-Bubba.sh`). Read the launcher output. Run `python -B scripts/launcher_check.py` for a light check on a temporary port with a fake llama-swap. |
 | Start fails with a busy port | Another program owns 8089 or a stack port | `scripts/start_bubba.py` stops loudly instead of starting a second server on a busy port. Find the owner with `stop_bubba.py` helpers or close the other program, then start again. |
 | Page says 403 | Wrong `Host` or foreign `Origin` | Open the site as `127.0.0.1:8089` or `localhost:8089`. A proxy or another site name is refused on purpose. |
 | Page says 415 | A `POST` was sent without `Content-Type: application/json` | Send JSON and set the header. The browser page already does this. |

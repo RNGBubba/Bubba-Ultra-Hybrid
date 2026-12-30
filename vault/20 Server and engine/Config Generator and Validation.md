@@ -86,7 +86,7 @@ Useful flags:
 | `--memory-config PATH` etc. | Validate a different settings file. |
 
 On failure the script exits 1 and `live_config_written` is false. It does not start any
-service. Start and stop stay in `Start-BubbaAI.cmd`, `Start-Bubba.cmd` and `Stop-Bubba.cmd`;
+service. Start and stop stay in `Start-Bubba.cmd` and `Stop-Bubba.cmd`;
 there is no second start path. See [[Launchers and Start Stop Flow]].
 
 ## Snapshots and local runtime files

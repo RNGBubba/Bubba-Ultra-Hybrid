@@ -53,7 +53,7 @@ The 9 tracked website files hold 1,854,554 bytes in total. Static files use `no-
 replies use `no-store`. The 7 chat model ids in `config\website.json` must match the generated
 `config\llama-swap.yaml`; `scripts\phase3_slot_config.py` checks that.
 ## How to start and stop
-The normal way is the launcher: `Start-Bubba.cmd` (or `Start-BubbaAI.cmd`) and `Stop-Bubba.cmd`,
+The normal way is the launcher: `Start-Bubba.cmd` and `Stop-Bubba.cmd`,
 with the `.sh` wrappers from Git Bash. See [[Launchers and Start Stop Flow]]. The start order is
 llama-swap, then graph on 8088, J-Space on 8087, memory on 8084 and the website on 8089. Models
 load on demand through 8080.
@@ -227,7 +227,7 @@ Phase 8 history (the site has more files since pass 98: `theme-boot.js`, `vendor
 
 ## How to start and stop
 
-The normal way to start and stop the whole stack, including this site, is `Start-BubbaAI.cmd` (or `Start-Bubba.cmd`) and `Stop-Bubba.cmd` (or the `.sh` wrappers from Git Bash on Windows). Fine-tuner and Benchmarks live inside the site under **Settings > Fine-tuner** and **Settings > Benchmarks**, not as top-level tabs. The single-service commands below are for development only.
+The normal way to start and stop the whole stack, including this site, is `Start-Bubba.cmd` and `Stop-Bubba.cmd` (or the `.sh` wrappers from Git Bash on Windows). Fine-tuner and Benchmarks live inside the site under **Settings > Fine-tuner** and **Settings > Benchmarks**, not as top-level tabs. The single-service commands below are for development only.
 
 Start (same pattern as J-Space and graph; reads `config\website.json`):
 ```

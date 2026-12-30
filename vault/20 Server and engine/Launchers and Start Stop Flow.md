@@ -4,17 +4,18 @@ Status: written 2026-12-29 for vault batch 2. Level: Beginner and Builder. Path:
 Folder: `20 Server and engine\`.
 
 A **launcher** is the small file you double-click to run the project. Here the launchers are
-`Start-BubbaAI.cmd` and `Start-BubbaAI.sh` (the full start, with the first-start check), the
-shorter `Start-Bubba.cmd` and `Start-Bubba.sh`, and `Stop-Bubba.cmd` and `Stop-Bubba.sh`.
+`Start-Bubba.cmd` and `Start-Bubba.sh` (the start, with the first-start check), and
+`Stop-Bubba.cmd` and `Stop-Bubba.sh`.
 The `.cmd` files run on Windows. The `.sh` wrappers run in Git Bash on Windows and stop with a
 plain message on Linux and macOS. A **wrapper** only checks Python and then calls a script in
 `scripts\`.
 
 ## What the start wrappers do
 
-`Start-BubbaAI.cmd` checks that `python` is on the path and that it is version 3.12 or newer.
+`Start-Bubba.cmd` checks that `python` is on the path and that it is version 3.12 or newer.
 Then it runs `python -B scripts\start_bubba.py %*`, so every extra flag reaches the start script.
-`Start-Bubba.cmd` skips the first-start check. The start script reads all folders from
+`Start-Bubba.sh` does the same check from Git Bash and runs `python -B scripts/start_bubba.py "$@"`.
+The start script runs the first-start check and reads all folders from
 `config\paths.json` via `scripts\bubba_paths.py`. See [[Paths and Portability]].
 
 `scripts\start_bubba.py` starts the stack in this order:

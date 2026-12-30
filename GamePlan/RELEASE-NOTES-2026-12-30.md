@@ -54,7 +54,7 @@ has been run yet; the shipped models are the upstream weights as downloaded.
 1. **Clone with Git LFS.** Run `git lfs install`, then `git clone <repo-url>` (`<repo-url>` is an **[OWNER ITEM]** placeholder, filled in at release time).
    Git LFS (Git Large File Storage) is needed because 54 DLLs in `tools\` are stored
    through it. A ZIP download gives small pointer files, not the real DLLs.
-2. **Start.** On Windows, double-click `Start-BubbaAI.cmd` (or `Start-Bubba.cmd`).
+2. **Start.** On Windows, double-click `Start-Bubba.cmd`.
    The first start asks plain questions: where to keep models and data (default `model`
    beside the script), a requirements check, whether to install the optional Python
    packages, whether to run the download script, optional Fine-tuner folders, a port
@@ -70,8 +70,9 @@ has been run yet; the shipped models are the upstream weights as downloaded.
    `http://127.0.0.1:8080`.
 5. **Stop.** Double-click `Stop-Bubba.cmd` to stop everything.
 
-Linux and macOS scripts exist (`download-bubba.sh`, `Start-BubbaAI.sh`, `Stop-Bubba.sh`),
-but Windows is the tested platform.
+Linux and macOS scripts exist: `download-bubba.sh` runs on Linux and macOS for download
+only, and `Start-Bubba.sh` and `Stop-Bubba.sh` run in Git Bash on Windows. Start and stop
+need Windows 10 or 11, the only supported platform.
 
 ## The eight benchmark suites: what is measured and what is not
 
@@ -108,7 +109,7 @@ a guarantee for other hardware.
 **Proven on this Windows test PC:**
 - A fresh local clone with Git LFS has the 54 real DLLs; a clone without Git LFS is
   refused with a plain message.
-- `Start-BubbaAI.cmd --first-start` in a fresh local clone asks the setup questions,
+- `Start-Bubba.cmd --first-start` in a fresh local clone asks the setup questions,
   creates folders and configs inside the chosen folder, starts all six services on the
   default ports, and needs no hand edit. `Stop-Bubba.cmd` closes all six ports, and the
   second start asks nothing.

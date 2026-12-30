@@ -291,7 +291,7 @@ def test_linux_claims_and_wrappers():
     env = env_clean()
     env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     bash = shutil.which("bash") or "bash"
-    p1 = run([bash, str(ROOT / "Start-BubbaAI.sh")], env=env, timeout=30)
+    p1 = run([bash, str(ROOT / "Start-Bubba.sh")], env=env, timeout=30)
     p2 = run([bash, str(ROOT / "Stop-Bubba.sh")], env=env, timeout=30)
     o1 = (p1.stdout or "") + (p1.stderr or "")
     o2 = (p2.stdout or "") + (p2.stderr or "")
@@ -1158,7 +1158,7 @@ def test_pillow_package_dirs():
 def test_vault_note():
     note = (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8")
     res.check("med24_vault_note_current_start_stop_and_settings_finetuner",
-              "Start-BubbaAI.cmd" in note and "Stop-Bubba.cmd" in note
+              "Start-Bubba.cmd" in note and "Stop-Bubba.cmd" in note
               and "Settings > Fine-tuner" in note and "not top-level tabs" in note
               and "Start-TrainWebsite.cmd" not in note)
     res.check("med24_vault_note_no_stale_phase8_clean_stop_instruction",

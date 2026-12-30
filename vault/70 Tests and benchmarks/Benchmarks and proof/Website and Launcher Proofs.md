@@ -36,7 +36,7 @@ The pass 67 front-door checks added `FrontDoor` to `scripts\website_service.py` 
 
 ## Fresh clone proof
 
-Pass 142k cloned the repo into a new folder with no models, logs, data or local config. `Start-BubbaAI.cmd --first-start` asked the questions, created every writable folder inside the clone, wrote the config files and started all six services on the default ports. `Stop-Bubba.cmd` closed every port, and the second start asked nothing. A headless browser check opened the Home overview, the `01 Chat` tab, a theme switch and all seven Settings pages with zero page, script or console errors. The report is `GamePlan\142k-fresh-clone.md`. See [[First Start Walkthrough]].
+Pass 142k cloned the repo into a new folder with no models, logs, data or local config. `Start-Bubba.cmd --first-start` asked the questions, created every writable folder inside the clone, wrote the config files and started all six services on the default ports. `Stop-Bubba.cmd` closed every port, and the second start asked nothing. A headless browser check opened the Home overview, the `01 Chat` tab, a theme switch and all seven Settings pages with zero page, script or console errors. The report is `GamePlan\142k-fresh-clone.md`. See [[First Start Walkthrough]].
 
 ## What is offline and what is live
 

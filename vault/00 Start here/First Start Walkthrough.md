@@ -10,7 +10,7 @@ whether first start is done.
 
 ## What starts the wizard
 
-`Start-BubbaAI.cmd` (or `Start-BubbaAI.sh` from Git Bash on Windows) runs
+`Start-Bubba.cmd` (or `Start-Bubba.sh` from Git Bash on Windows) runs
 `scripts/start_bubba.py`. The start script calls `scripts/first_start.py` before it starts any
 service. When `config/setup.json` says `first_start_done` is `true`, the wizard is skipped and the
 stack starts right away. To ask the questions again, pass `--first-start`. To pick a new models
@@ -33,7 +33,7 @@ saved step instead of asking again. Nothing is deleted.
 ## Decision flow
 
 ```
-Start-BubbaAI.cmd
+Start-Bubba.cmd
         |
         v
 scripts/start_bubba.py

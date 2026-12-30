@@ -18,14 +18,14 @@ and [[Words - Models and Engine]].
 | A tool file is very small and has no real size | A ZIP download gave a Git LFS pointer file instead of the real DLL. | Clone with git after `git lfs install`. See [[Clean Clone, Git LFS and History Hygiene]]. |
 | The launcher says the model files are missing but the site still opens | The site starts without models so you can use Add Model or Settings. | Run the download script or add a model source in 03 Models. Then restart. |
 | A model fails to load with a CUDA or device error | The NVIDIA driver is missing or too old for the CUDA 13.5 build. | Install a current NVIDIA driver with CUDA 13.5 support. Check that `nvidia-smi` lists the GPU. See [[Engine]]. |
-| A test or trainer fails on an import such as `torch` or `peft` | The optional Python packages are not installed. The site itself needs only the Python standard library. | Run first start again with `Start-BubbaAI.cmd` or read [[Python Requirements]]. |
+| A test or trainer fails on an import such as `torch` or `peft` | The optional Python packages are not installed. The site itself needs only the Python standard library. | Run first start again with `Start-Bubba.cmd` or read [[Python Requirements]]. |
 | `python` is not found, or the launcher says `Python 3.12 or newer was not found or does not run` | Python is missing from PATH, or the version is too old or does not run. | Install Python 3.12 or newer and tick the PATH option. Check with `python --version`. |
 | `Stop-Bubba.cmd` prints `Stop FAILED. Read the messages above.` | The stop script reported a problem above this line; the wrapper does not guess the cause. | Read the lines above the failure line. They name the port, process ID or worker that did not stop. Run `Stop-Bubba.cmd` again after you close that program. |
 | The site does not open in the browser | The browser open failed, or the website service is not healthy. | Open `http://127.0.0.1:8089/` yourself. Run `python -B scripts/start_bubba.py --no-browser` to see the start lines in the terminal. See [[Launchers and Start Stop Flow]]. |
 | A page load gives error 403 | The Host or Origin header is not this PC on the right port. | Type `http://127.0.0.1:8089/` in the address bar. Do not open the site through a proxy or a different host name. |
 | Stop reports a port is still open | A recorded process did not exit in time, or another copy holds the port. | Run `Stop-Bubba.cmd` again. Read the owner process ID it prints and close that program. See [[Launchers and Start Stop Flow]]. |
-| A download says not enough free disk space | The drive that holds the data folder has less space than the 8 model files need (about 12.71 GB). | Free space, or pick another data folder with `Start-BubbaAI.cmd --models-dir PATH`. |
-| The first start wizard stopped halfway | Answers are saved after every step, so the run stopped before the end. | Run `Start-BubbaAI.cmd` again. It continues from the saved step. Run `--first-start` to ask all questions again. |
+| A download says not enough free disk space | The drive that holds the data folder has less space than the 8 model files need (about 12.71 GB). | Free space, or pick another data folder with `Start-Bubba.cmd --models-dir PATH`. |
+| The first start wizard stopped halfway | Answers are saved after every step, so the run stopped before the end. | Run `Start-Bubba.cmd` again. It continues from the saved step. Run `--first-start` to ask all questions again. |
 
 ## Two diagnostic walk-throughs
 

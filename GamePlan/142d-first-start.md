@@ -1,10 +1,12 @@
 # Pass 142d: first start setup questions
 
+Note: the temporary `AI` start names were removed before release; this report uses the final `Start-Bubba.cmd` and `Start-Bubba.sh` names.
+
 Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `1c1f30e`. No push. Local commit stays on `main` as MrBubba; pushed: no.
 
 ## Outcome
 
-Pass 142d. The first run of `Start-BubbaAI.cmd` (Windows) and `Start-BubbaAI.sh` (Linux/macOS) now asks plain setup questions, creates every BubbaAI folder inside the chosen folder, writes the answers to config, and starts the stack. Later runs with setup done ask nothing. The live run passed 11/11 checks; the new unit test passed 25/25. The owner stack is left running and healthy on 8080, 8084, 8087, 8088, 8089 and 8090, with FreeDive off and consent cleared.
+Pass 142d. The first run of `Start-Bubba.cmd` (Windows) and `Start-Bubba.sh` (Git Bash on Windows; other systems exit with a plain Windows-only message) now asks plain setup questions, creates every BubbaAI folder inside the chosen folder, writes the answers to config, and starts the stack. Later runs with setup done ask nothing. The live run passed 11/11 checks; the new unit test passed 25/25. The owner stack is left running and healthy on 8080, 8084, 8087, 8088, 8089 and 8090, with FreeDive off and consent cleared.
 
 ## Backup
 
@@ -20,7 +22,7 @@ Pass 142d. The first run of `Start-BubbaAI.cmd` (Windows) and `Start-BubbaAI.sh`
 - Config write and folder creation: `update_configs` (`scripts/first_start.py:506`) shows the config files to change and asks yes first, copies old configs to `<chosen>\backups\setup-config-<stamp>`, rewrites absolute folder paths in paths, drafter, ornith, memory, jspace, graph, website, freedive and finetune configs, creates every writable folder inside the chosen folder, and runs `phase3_slot_config.py` when model files are present. `_map_model_path` (`scripts/first_start.py:478`) also remaps absolute model paths from the old chosen folder when setup is rerun with a new folder. If the download was declined and model files were absent, `pending_generator` is saved; `_finish_pending_generator` (`scripts/first_start.py:1040`) runs the generator on a later start once the model files arrive, with no questions asked. Setup state is in gitignored `config/setup.json`.
 - Paths support: `scripts/bubba_paths.py` adds optional `data_root` (`data_root_from_raw` `scripts/bubba_paths.py:35`, `resolve_data_root` `scripts/bubba_paths.py:52`). `read_paths` (`scripts/bubba_paths.py:64`), `load_paths` (`scripts/bubba_paths.py:124`) and `save_paths` (`scripts/bubba_paths.py:210`) accept folder keys inside the install root or inside `data_root`; UNC paths and `..` stay refused; `tools`, `website` and `vault` stay shipped in the install folder.
 - Start wiring: `scripts/start_bubba.py` calls the wizard in `__main__` (`scripts/start_bubba.py:644`), adds `<data_root>\python-packages` to `PYTHONPATH` (`scripts/start_bubba.py:462`) and re-execs after setup so the new paths load. `_website_data_dir` (`scripts/start_bubba.py:41`) reads the website data folder from config.
-- Launchers: new `Start-BubbaAI.cmd` (same Python 3.12 check as `Start-Bubba.cmd`) and `Start-BubbaAI.sh` (sets `BUBBA_LAUNCHER=sh` so the wizard calls the `.sh` download script); `Start-Bubba.sh` is a wrapper for the same start. `Start-Bubba.cmd` stays as an alias through the same `scripts/start_bubba.py`.
+- Launchers: `Start-Bubba.cmd` (Python 3.12 check) and `Start-Bubba.sh` (same check, sets `BUBBA_LAUNCHER=sh` so the wizard calls the `.sh` download script) both run the same `scripts/start_bubba.py`.
 - Docs and vault: `README.md` stays 77 lines; `START.md` section 5 and 6 describe the first-start questions; `vault\80 Work on the project\Decisions\Decision - Paths and Setup.md`, `vault\00 Start here\Fresh Project - Stack.md` and `vault\10 Model\Get the Models With One Script.md` have Pass 142d sections; `scripts/doc_truth_checks.py` lists `first_start_test.py` 25/25; `GamePlan\README.md` stays 80 lines and gets the 142d row.
 
 ## Live checks (11/11 PASS)
@@ -29,12 +31,12 @@ Evidence: `logs/qa/142d-first-start/live.json` and `logs/qa/142d-first-start/*.t
 
 | Check | Result | What was observed |
 | --- | --- | --- |
-| fresh_cmd_default_run | PASS | `Start-BubbaAI.cmd --no-browser` on a fresh copy asked the folder with default `model` beside the script, accepted Enter, checked requirements, offered the download (declined), wrote config and started all six ports. |
+| fresh_cmd_default_run | PASS | `Start-Bubba.cmd --no-browser` on a fresh copy asked the folder with default `model` beside the script, accepted Enter, checked requirements, offered the download (declined), wrote config and started all six ports. |
 | fresh_cmd_models_logs_data_inside_chosen | PASS | `paths.json`, `setup.json` and generated files held the default `fresh-cmd\model`; the `models`, `logs`, `data` and other folders were inside it; logs and data files appeared there after start. |
 | real_download_scripts_accept_target_dry_run | PASS | Real `download-bubba.cmd` and `download-bubba.sh` copied into the fresh copy accepted a chosen target folder with `--dry-run`, showed `Space needed: 12707151680` and `RESULT: PASS`. |
 | fresh_cmd_stop_clean | PASS | `Stop-Bubba.cmd` stopped the fresh stack and all standard ports closed. |
-| fresh_cmd_second_run_asks_nothing | PASS | Second run of `Start-BubbaAI.cmd` asked none of the setup questions and started directly. |
-| fresh_sh_custom_folder_download_generator | PASS | `bash Start-BubbaAI.sh` on a fresh copy took a non-default folder on another folder path, called the download script with `<chosen>\models` (a stub that wrote 8 tiny files), wrote setup answers including the two fine-tuner folders, created those folders, wrote `llama-swap.yaml` with the chosen models paths, and started all six ports. |
+| fresh_cmd_second_run_asks_nothing | PASS | Second run of `Start-Bubba.cmd` asked none of the setup questions and started directly. |
+| fresh_sh_custom_folder_download_generator | PASS | `bash Start-Bubba.sh` on a fresh copy took a non-default folder on another folder path, called the download script with `<chosen>\models` (a stub that wrote 8 tiny files), wrote setup answers including the two fine-tuner folders, created those folders, wrote `llama-swap.yaml` with the chosen models paths, and started all six ports. |
 | fresh_sh_logs_data_inside_chosen | PASS | Chosen-folder logs, memory, jspace, graph and website data existed; the owner folder stayed untouched. |
 | fresh_sh_second_run_asks_nothing | PASS | Second `.sh` run asked nothing and started the stack. |
 | missing_requirement_install_now_live | PASS | A fresh copy with a local dummy wheel requirement answered install now: the wizard installed the wheel into `<chosen>\python-packages`, printed `Requirement install finished`, resumed without re-asking, and all six ports answered 200. |
@@ -77,4 +79,4 @@ The "leave to me" answer is covered by the fresh cmd and fresh sh runs (requirem
 
 ## Owner items
 
-- Nothing needed to use the build. To see the first-start questions on the owner PC, run `Start-BubbaAI.cmd --first-start` or delete the ignored `config\setup.json` and start again.
+- Nothing needed to use the build. To see the first-start questions on the owner PC, run `Start-Bubba.cmd --first-start` or delete the ignored `config\setup.json` and start again.

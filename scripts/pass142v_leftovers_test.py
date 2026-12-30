@@ -159,7 +159,7 @@ def main():
             fs.requirement_packages = lambda root: []
 
             # ---------- 25, 27, 33, 37: real .cmd wrappers with a fake python ----------
-            rc, out, _ = wrapper_probe(TEST_DIR, "Start-BubbaAI.cmd", ["--no-browser"], 1, 0)
+            rc, out, _ = wrapper_probe(TEST_DIR, "Start-Bubba.cmd", ["--no-browser"], 1, 0)
             ck("f25_start_ai_cmd_broken_python_message",
                rc != 0 and "Python 3.12 or newer was not found or does not run" in out
                and "Your Python is older" not in out, {"rc": rc, "out": out[-300:]})
@@ -167,7 +167,7 @@ def main():
             ck("f25_start_cmd_broken_python_message",
                rc != 0 and "Python 3.12 or newer was not found or does not run" in out
                and "Your Python is older" not in out, {"rc": rc, "out": out[-300:]})
-            rc, out, called = wrapper_probe(TEST_DIR, "Start-BubbaAI.cmd",
+            rc, out, called = wrapper_probe(TEST_DIR, "Start-Bubba.cmd",
                                             ["--no-browser", "--first-start"], 0, 0)
             ck("f27_start_ai_cmd_success_no_pause_terminal",
                rc == 0 and "scripts\\start_bubba.py --no-browser --first-start" in called
@@ -177,7 +177,7 @@ def main():
             ck("f27_start_cmd_success_no_pause_terminal",
                rc == 0 and "scripts\\start_bubba.py --no-browser" in called
                and "Press any key" not in out, {"rc": rc, "called": called})
-            for nm in ("Start-BubbaAI.cmd", "Start-Bubba.cmd", "Stop-Bubba.cmd"):
+            for nm in ("Start-Bubba.cmd", "Stop-Bubba.cmd"):
                 txt = (ROOT / nm).read_text(encoding="utf-8")
                 ck("f27_f33_maybe_pause_markers_" + nm.replace(".", "_"),
                    ":maybe_pause" in txt and "cmdcmdline" in txt and txt.count("call :maybe_pause") >= 3

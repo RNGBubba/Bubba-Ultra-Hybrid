@@ -33,7 +33,7 @@ licence list.
 2. Put these 8 files in the `models` folder with their exact names, or run the project
    download script (`download-bubba.cmd` on Windows, `bash download-bubba.sh` on
    Linux/macOS).
-3. Run `Start-BubbaAI.cmd` on Windows. Open `http://127.0.0.1:8089` and choose
+3. Run `Start-Bubba.cmd` on Windows. Open `http://127.0.0.1:8089` and choose
    `bubba-4b` in Chat (or use Modes A to D). llama-swap listens on
    `http://127.0.0.1:8080`.
 

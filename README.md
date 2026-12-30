@@ -40,7 +40,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - A ZIP download gives small pointer files, not the real DLLs.
 - `tools/` holds 2,307 tracked files, including llama.cpp b13435, llama-swap v284 (150 files) and the FreeDive runtime.
 - The 54 DLLs use Git LFS; versions and hashes are in START.md section 3.
-- First start: double-click `Start-BubbaAI.cmd`, or run `bash Start-BubbaAI.sh` from Git Bash on Windows.
+- First start: double-click `Start-Bubba.cmd`, or run `bash Start-Bubba.sh` from Git Bash on Windows.
 - It asks where to keep models and data (default `model` beside the script) and checks the PC.
 - It offers the optional Python packages and the download script for the 8 model files (about 12.71 GB).
 - It asks about Fine-tuner folders and checks busy ports.
@@ -51,14 +51,14 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - The 6 sample files under `benchmarks/data/` ship for the Quick sample suites.
 
 ## 4. Run
-- `Start-BubbaAI.cmd` (or `Start-Bubba.cmd`) starts memory (8084), J-Space (8087), graph (8088), website (8089), FreeDive (8090), then llama-swap (8080).
+- `Start-Bubba.cmd` starts memory (8084), J-Space (8087), graph (8088), website (8089), FreeDive (8090), then llama-swap (8080).
 - When the website answers, the launcher opens http://127.0.0.1:8089; use `--no-browser` to skip it.
 - Folders come from `config/paths.json`; the port map is in `scripts/service_guard.py` (START.md section 6).
 - Change settings in 05 Settings with the typed controls; each save writes the config file the code reads.
 - Double-click `Stop-Bubba.cmd` to stop everything and close the ports.
 
 ## 5. Check it works
-1. Start with `Start-BubbaAI.cmd`; the site opens at http://127.0.0.1:8089.
+1. Start with `Start-Bubba.cmd`; the site opens at http://127.0.0.1:8089.
 2. Open http://127.0.0.1:8080/health; llama-swap returns `OK`.
 3. In 01 Chat, choose model `bubba-4b`; it loads on demand.
 4. Ask one question and check that a reply appears.

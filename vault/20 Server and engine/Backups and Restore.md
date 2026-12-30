@@ -84,7 +84,7 @@ stack stopped and after taking a fresh backup of the current state:
    example copy `backups/slot1/<YYYY-MM-DD>/vault` over `<project folder>/vault`. Copy whole
    folders so deleted files return as well.
 5. Compare the file count with the record from the backup log. Then start the stack with
-   `Start-BubbaAI.cmd` and check the site.
+   `Start-Bubba.cmd` and check the site.
 6. If the restore was wrong, copy the "before restore" slot back the same way.
 
 The restore test recorded in `backups/README.md` copied one README file back from
