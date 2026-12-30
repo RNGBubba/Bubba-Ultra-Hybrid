@@ -5985,6 +5985,18 @@ def main():
         _runs72 = _p72 / "pubruns"
         _s72 = []
         _pb72 = bm.pb
+        _real_sample_items72 = _pb72.sample_items
+
+        def _fixture_sample_items72(bench_id, items, size, seed=_pb72.QUICK_SEED):
+            # Tiny fixture datasets stand in for the full set in this test. The real
+            # full-set count guard stays in public_bench.sample_items and is covered
+            # by pass142w_leftovers_test.py (l25_full_set_count_guard).
+            if size == "full":
+                return list(items), {"size": "full", "is_sample": False, "n": len(items),
+                                     "of": len(items), "seed": None, "label": "Full set"}
+            return _real_sample_items72(bench_id, items, size, seed=seed)
+
+        _pb72.sample_items = _fixture_sample_items72
         _bs72 = chr(92)
         _nl72 = chr(10)
         _orig72 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
